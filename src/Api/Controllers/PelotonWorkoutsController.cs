@@ -3,6 +3,8 @@ using Api.Service.Helpers;
 using Common.Dto;
 using Common.Dto.Peloton;
 using Flurl.Http;
+using Garmin.Database;
+using Garmin.Dto;
 using Microsoft.AspNetCore.Mvc;
 using Peloton;
 using Peloton.Dto;
@@ -17,11 +19,13 @@ namespace Api.Controllers
 	{
 		private readonly IPelotonService _pelotonService;
 		private readonly ISyncedWorkoutsDb _syncedWorkoutsDb;
+		private readonly IGarminMergeDb _mergeDb;
 
-		public PelotonWorkoutsController(IPelotonService pelotonService, ISyncedWorkoutsDb syncedWorkoutsDb)
+		public PelotonWorkoutsController(IPelotonService pelotonService, ISyncedWorkoutsDb syncedWorkoutsDb, IGarminMergeDb mergeDb)
 		{
 			_pelotonService = pelotonService;
 			_syncedWorkoutsDb = syncedWorkoutsDb;
+			_mergeDb = mergeDb;
 		}
 
 		/// <summary>
@@ -59,11 +63,7 @@ namespace Api.Controllers
 				return StatusCode(StatusCodes.Status500InternalServerError, new ErrorResponse($"Unexpected error occurred: {e.Message}"));
 			}
 
-			var syncedIds = await _syncedWorkoutsDb.GetSyncedWorkoutIdsAsync() ?? new HashSet<string>();
-
-			var items = recentWorkouts.data
-				.OrderByDescending(i => i.Created_At)
-				.Select(w => { var pw = new PelotonWorkout(w); pw.IsSynced = syncedIds.Contains(w.Id ?? string.Empty); return pw; })
+			var items = (await WithSyncStateAsync(recentWorkouts.data))
 				.Where(w => !request.HideSynced || !w.IsSynced)
 				.ToList();
 
@@ -127,16 +127,28 @@ namespace Api.Controllers
 				return StatusCode(StatusCodes.Status500InternalServerError, new ErrorResponse($"Unexpected error occurred: {e.Message}"));
 			}
 
-			var syncedIds = await _syncedWorkoutsDb.GetSyncedWorkoutIdsAsync() ?? new HashSet<string>();
-
 			return new PelotonWorkoutsGetAllResponse()
 			{
 				SinceDate = request.SinceDate,
-				Items = workoutsToReturn
-						.OrderByDescending(i => i.Created_At)
-						.Select(w => new PelotonWorkout(w) { IsSynced = syncedIds.Contains(w.Id ?? string.Empty) })
-						.ToList()
+				Items = await WithSyncStateAsync(workoutsToReturn)
 			};
+		}
+
+		/// <summary>Most recent first, marked with what P2G did with each one.</summary>
+		private async Task<ICollection<PelotonWorkout>> WithSyncStateAsync(IEnumerable<Workout> workouts)
+		{
+			var syncedIds = await _syncedWorkoutsDb.GetSyncedWorkoutIdsAsync() ?? new HashSet<string>();
+			var merges = await _mergeDb.GetRecentAsync(200) ?? new List<GarminMergeRecord>();
+			var failedIds = merges.Where(m => m.Status != MergeStatus.Success).Select(m => m.PelotonWorkoutId).ToHashSet();
+
+			return workouts
+				.OrderByDescending(w => w.Created_At)
+				.Select(w => new PelotonWorkout(w)
+				{
+					IsSynced = syncedIds.Contains(w.Id ?? string.Empty),
+					MergeFailed = failedIds.Contains(w.Id ?? string.Empty),
+				})
+				.ToList();
 		}
 	}
 }

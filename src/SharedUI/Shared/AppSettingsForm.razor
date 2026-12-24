@@ -17,17 +17,9 @@
 					</HxPopover>
 				</HeaderTemplate>
 				<BodyTemplate>
-					<label class="form-label" for="pollingInterval">Check for new workouts</label>
-					<InputSelect id="pollingInterval" class="form-select" disabled="@(!appSettings.EnablePolling)" @bind-Value="appSettings.PollingIntervalSeconds">
-						@foreach (var hours in SyncEveryHours)
-						{
-							<option value="@(hours * 3600)">@(hours == 24 ? "Once a day" : $"Every {hours} hours")</option>
-						}
-						@if (!SyncEveryHours.Contains(_savedInterval / 3600.0))
-						{
-							<option value="@_savedInterval">Every @TimeSpan.FromSeconds(_savedInterval).ToString("g") (current)</option>
-						}
-					</InputSelect>
+					<HxFormState Enabled="@appSettings.EnablePolling">
+						<HxSelect Label="Check for new workouts" TItem="int" TValue="int" Data="@_intervalChoices" TextSelector="@IntervalText" AutoSort="false" Nullable="false" @bind-Value="appSettings.PollingIntervalSeconds" />
+					</HxFormState>
 				</BodyTemplate>
 			</HxCard>
 		</div>
@@ -42,10 +34,10 @@
 
 @code {
 	/// <summary>Hourly or more often may get the user's account flagged by Peloton, so that is not offered.</summary>
-	private static readonly double[] SyncEveryHours = { 24, 12, 6, 3 };
+	private static readonly int[] SyncIntervals = new[] { 24, 12, 6, 3 }.Select(hours => hours * 3600).ToArray();
 
 	private App appSettings;
-	private int _savedInterval;
+	private IReadOnlyList<int> _intervalChoices;
 	private SettingsGarminGetResponse garminSettings;
 	private string configDocumentation;
 	private GarminMfaModal? _garminMfaModal;
@@ -54,11 +46,21 @@
 	{
 		var settings = new SettingsGetResponse();
 		appSettings = settings.App;
-		_savedInterval = appSettings.PollingIntervalSeconds;
+		_intervalChoices = IntervalChoices(appSettings.PollingIntervalSeconds);
 		garminSettings = settings.Garmin;
 
 		configDocumentation = string.Empty;
 	}
+
+	/// <summary>The saved interval stays selectable even when it isn't one P2G offers.</summary>
+	private static IReadOnlyList<int> IntervalChoices(int saved) => SyncIntervals.Union(new[] { saved }).ToList();
+
+	private static string IntervalText(int seconds) => seconds switch
+	{
+		86400 => "Once a day",
+		_ when seconds % 3600 == 0 => $"Every {seconds / 3600} hour{(seconds == 3600 ? "" : "s")}",
+		_ => $"Every {seconds} seconds",
+	};
 
 	protected override Task OnInitializedAsync()
 	{
@@ -72,7 +74,7 @@
 		var settings = await _apiClient.SettingsGetAsync();
 
 		appSettings = settings.App;
-		_savedInterval = appSettings.PollingIntervalSeconds;
+		_intervalChoices = IntervalChoices(appSettings.PollingIntervalSeconds);
 
 		var systemInfo = await _apiClient.SystemInfoGetAsync(new SystemInfoGetRequest() { CheckForUpdate = settings.App.CheckForUpdates });
 		configDocumentation = systemInfo.Documentation + "/configuration/app";

@@ -55,7 +55,7 @@
         }
         else
         {
-            <HxGrid TItem="GarminMergeRecordDto" @ref="_historyGrid" DataProvider="MergeRecordsDataProviderAsync" Responsive="true" PageSize="0">
+            <HxGrid TItem="GarminMergeRecordDto" DataProvider="MergeRecordsDataProviderAsync" Responsive="true" PageSize="PageSize" ContentNavigationMode="GridContentNavigationMode.LoadMore">
                 <Columns>
                     <HxGridColumn TItem="GarminMergeRecordDto" HeaderCssClass="d-none d-md-table-cell" ItemCssClass="d-none d-md-table-cell" HeaderText="Merged At" ItemTextSelector="@(item => item.MergedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"))" />
                     <HxGridColumn TItem="GarminMergeRecordDto" HeaderText="Peloton Workout" ItemTextSelector="@(item => item.PelotonWorkoutTitle)" />
@@ -104,10 +104,6 @@
                     <p class="text-muted">No merge records yet. Enable <b>Merge with Garmin device activities</b> in Settings and run a sync.</p>
                 </EmptyDataTemplate>
             </HxGrid>
-            @if (_records?.Count > _historyShown)
-            {
-                <HxButton Color="ThemeColor.Secondary" Outline="true" OnClick="ShowMoreHistoryAsync">Show more</HxButton>
-            }
         }
     </BodyTemplate>
 </HxCard>
@@ -164,7 +160,7 @@
             </div>
             @if (_fitBackups.Count > _backupsShown)
             {
-                <HxButton Color="ThemeColor.Secondary" Outline="true" CssClass="mt-2" OnClick="@(() => _backupsShown += PageSize)">Show more</HxButton>
+                <HxButton Color="ThemeColor.Secondary" Outline="true" CssClass="mt-2" OnClick="@(() => _backupsShown += PageSize)">Load more</HxButton>
             }
         </BodyTemplate>
     </HxCard>
@@ -173,9 +169,7 @@
 @code {
     private ICollection<GarminMergeRecordDto>? _records;
     private ICollection<FitBackupItem>? _fitBackups;
-    private HxGrid<GarminMergeRecordDto>? _historyGrid;
     private const int PageSize = 10;
-    private int _historyShown = PageSize;
     private int _backupsShown = PageSize;
     private string _manualWorkoutId = string.Empty;
     private bool _loading = false;
@@ -208,14 +202,7 @@
 
     private Task<GridDataProviderResult<GarminMergeRecordDto>> MergeRecordsDataProviderAsync(GridDataProviderRequest<GarminMergeRecordDto> request)
     {
-        var shown = (_records ?? Array.Empty<GarminMergeRecordDto>()).Take(_historyShown).ToList();
-        return Task.FromResult(new GridDataProviderResult<GarminMergeRecordDto> { Data = shown, TotalCount = shown.Count });
-    }
-
-    private async Task ShowMoreHistoryAsync()
-    {
-        _historyShown += PageSize;
-        await _historyGrid!.RefreshDataAsync();
+        return Task.FromResult(request.ApplyTo(_records ?? Array.Empty<GarminMergeRecordDto>()));
     }
 
     private async Task LoadMergeHistoryAsync()

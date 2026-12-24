@@ -5,5 +5,5 @@
     Layout = "_Layout";
 }
 
-@* Not prerendered: that would load each page's data twice, and once per health check that requests "/", each time from Peloton. *@
+@* Not prerendered: that would load each page's data from Peloton twice, and again whenever something other than a browser requests "/". *@
 <component type="typeof(SharedUI.App)" render-mode="Server" />

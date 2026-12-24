@@ -30,12 +30,22 @@
     </div>
 
     @* Blazor shows this, by its id, instead of its own popup, which would cover the live row targets. *@
-    <div id="components-reconnect-modal">Connection lost. Reconnecting… <a href="">Reload</a></div>
+    <div id="components-reconnect-modal">Connection lost. Reconnecting… <button type="button" class="btn btn-sm btn-dark" onclick="location.reload()">Reload</button></div>
     <script>
-        // P2G restarted, so the old page can't be resumed.
-        new MutationObserver(([change]) => {
-            if (change.target.classList.contains('components-reconnect-rejected')) location.reload();
-        }).observe(document.getElementById('components-reconnect-modal'), { attributeFilter: ['class'] });
+        (() => {
+            const bar = document.getElementById('components-reconnect-modal');
+            let waiting = false;
+            new MutationObserver(() => {
+                // P2G restarted, so the old page can't be resumed.
+                if (bar.classList.contains('components-reconnect-rejected')) location.reload();
+
+                // Blazor has given up, so reload once P2G answers again.
+                if (bar.classList.contains('components-reconnect-failed') && !waiting) {
+                    waiting = true;
+                    setInterval(() => fetch('health', { cache: 'no-store' }).then(r => r.ok && location.reload(), () => { }), 5000);
+                }
+            }).observe(bar, { attributeFilter: ['class'] });
+        })();
     </script>
 
     <script src="_framework/blazor.server.js"></script>

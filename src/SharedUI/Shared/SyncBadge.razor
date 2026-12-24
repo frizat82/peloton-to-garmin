@@ -1,0 +1,12 @@
+@if (Workout.MergeFailed)
+{
+    <a href="garminmerge"><HxBadge Color="ThemeColor.Danger">Merge failed</HxBadge></a>
+}
+else if (Workout.IsSynced)
+{
+    <HxBadge Color="ThemeColor.Success">Synced</HxBadge>
+}
+
+@code {
+    [Parameter, EditorRequired] public PelotonWorkout Workout { get; set; } = default!;
+}

@@ -118,10 +118,7 @@ else if (_previewItems != null)
 	<Columns>
 		<HxGridColumn TItem="PelotonWorkout" HeaderText="Status">
 			<ItemTemplate>
-				@if (context.IsSynced)
-				{
-					<HxBadge Color="ThemeColor.Success">Synced</HxBadge>
-				}
+				<SyncBadge Workout="context" />
 			</ItemTemplate>
 		</HxGridColumn>
 		<HxGridColumn TItem="PelotonWorkout" HeaderText="Date" ItemTextSelector="@(item => DateTimeOffset.FromUnixTimeSeconds(item.CreatedAt).LocalDateTime.ToString("MMM d, h:mm tt"))" />

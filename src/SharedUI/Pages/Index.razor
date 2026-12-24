@@ -35,10 +35,7 @@
 				<div>@(workout.WorkoutTitle ?? workout.Name)</div>
 				<small class="text-muted">@DateTimeOffset.FromUnixTimeSeconds(workout.CreatedAt).LocalDateTime.ToString("h:mm tt")</small>
 			</div>
-			@if (workout.IsSynced)
-			{
-				<HxBadge Color="ThemeColor.Success">Synced</HxBadge>
-			}
+			<SyncBadge Workout="workout" />
 		</div>
 	}
 </div>
@@ -200,7 +197,8 @@
 		SyncPostResponse? syncResponse = null;
 		try
 		{
-			syncResponse = await _apiClient.SyncPostAsync(new SyncPostRequest() { WorkoutIds = TodaysWorkouts.Where(w => !w.IsSynced).Select(w => w!.Id!).ToList() });
+			// All of them, because only workouts in the same request can be combined into one Garmin activity.
+			syncResponse = await _apiClient.SyncPostAsync(new SyncPostRequest() { WorkoutIds = TodaysWorkouts.Select(w => w!.Id!).ToList() });
 		}
 		catch (SyncTimeoutException te)
 		{
