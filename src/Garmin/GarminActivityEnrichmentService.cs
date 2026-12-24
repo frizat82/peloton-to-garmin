@@ -231,6 +231,11 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 				catch (Exception e)
 				{
 					_logger.Error(e, "Failed to enrich Garmin activity {GarminActivityId}. {Message}", garminActivityId, e.Message);
+					foreach (var (_, result) in group)
+					{
+						result.MergeStatus = MergeStatus.NotMerged;
+						result.StatusDetail = e.Message;
+					}
 				}
 			}
 		}
@@ -282,16 +287,28 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 			result.MergeStatus = mergeStatus;
 			result.StatusDetail = mergeStatusDetail;
 
-			await _mergeDb.SaveAsync(new GarminMergeRecord
+			// Nothing changed in Garmin, and it is tried again every sync until it works.
+			if (mergeStatus == MergeStatus.NotMerged)
+				continue;
+
+			try
 			{
-				PelotonWorkoutId = result.PelotonWorkoutId,
-				PelotonWorkoutTitle = result.PelotonWorkoutTitle,
-				GarminActivityId = garminActivityId,
-				MergedAt = DateTime.UtcNow,
-				Source = MergeSource.Auto,
-				Status = mergeStatus,
-				StatusDetail = mergeStatusDetail,
-			});
+				await _mergeDb.SaveAsync(new GarminMergeRecord
+				{
+					PelotonWorkoutId = result.PelotonWorkoutId,
+					PelotonWorkoutTitle = result.PelotonWorkoutTitle,
+					GarminActivityId = garminActivityId,
+					MergedAt = DateTime.UtcNow,
+					Source = MergeSource.Auto,
+					Status = mergeStatus,
+					StatusDetail = mergeStatusDetail,
+				});
+			}
+			catch (Exception e)
+			{
+				// Garmin is already updated; reporting a failure here would make the next sync merge again.
+				_logger.Warning(e, "Failed to save the merge history for workout {WorkoutId}: {Message}", result.PelotonWorkoutId, e.Message);
+			}
 		}
 	}
 
@@ -340,7 +357,7 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 		{
 			_logger.Warning(e, "FIT merge: failed to download watch FIT for activity {GarminActivityId} — skipping, no changes made. {Message}",
 				garminActivityId, e.Message);
-			return (MergeStatus.Success, null);
+			return (MergeStatus.NotMerged, $"Could not download the watch recording from Garmin: {e.Message}");
 		}
 
 		// Back up the original watch FIT before we delete anything — this is the

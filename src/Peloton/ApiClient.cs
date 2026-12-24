@@ -5,6 +5,7 @@ using Peloton.AnnualChallenge;
 using Peloton.Auth;
 using System;
 using System.Globalization;
+using System.Net;
 using System.Threading.Tasks;
 
 namespace Peloton
@@ -41,10 +42,26 @@ namespace Peloton
 			return _authApiClient.Authenticate();
 		}
 
-		public async Task<PagedPelotonResponse<Workout>> GetWorkoutsAsync(int pageSize, int page)
+		/// <summary>
+		/// Peloton can end a sign-in before it expires, such as after a password change. If it refuses the one we
+		/// have, get a new one and try once more.
+		/// </summary>
+		private async Task<T> CallAsync<T>(Func<PelotonApiAuthentication, Task<T>> call)
 		{
 			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/user/{auth.UserId}/workouts"
+			try
+			{
+				return await call(auth);
+			}
+			catch (FlurlHttpException e) when (e.StatusCode == (int)HttpStatusCode.Unauthorized)
+			{
+				return await call(await _authApiClient.ReauthenticateAsync(auth));
+			}
+		}
+
+		public async Task<PagedPelotonResponse<Workout>> GetWorkoutsAsync(int pageSize, int page)
+		{
+			return await CallAsync(auth => $"{BaseUrl}/user/{auth.UserId}/workouts"
 			.WithOAuthBearerToken(auth.Token.AccessToken)
 			.WithCommonHeaders()
 			.SetQueryParams(new
@@ -54,13 +71,12 @@ namespace Peloton
 				page = page,
 				joins = "ride,ride.instructor"
 			})
-			.GetJsonAsync<PagedPelotonResponse<Workout>>();
+			.GetJsonAsync<PagedPelotonResponse<Workout>>());
 		}
 
 		public async Task<PelotonResponse<Workout>> GetWorkoutsAsync(DateTime fromUtc, DateTime toUtc)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/user/{auth.UserId}/workouts"
+			return await CallAsync(auth => $"{BaseUrl}/user/{auth.UserId}/workouts"
 			.WithOAuthBearerToken(auth.Token.AccessToken)
 			.WithCommonHeaders()
 			.SetQueryParams(new
@@ -70,7 +86,7 @@ namespace Peloton
 				sort_by = "-created",
 				joins = "ride"
 			})
-			.GetJsonAsync<PelotonResponse<Workout>>();
+			.GetJsonAsync<PelotonResponse<Workout>>());
 		}
 
 		/// <summary>
@@ -78,8 +94,7 @@ namespace Peloton
 		/// </summary>
 		public async Task<string> GetRawWorkoutsAsync(string userId, int numWorkouts, int page)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/user/{userId}/workouts"
+			return await CallAsync(auth => $"{BaseUrl}/user/{userId}/workouts"
 			.WithOAuthBearerToken(auth.Token.AccessToken)
 			.WithCommonHeaders()
 			.SetQueryParams(new
@@ -89,7 +104,7 @@ namespace Peloton
 				page = page,
 				joins = "ride"
 			})
-			.GetStringAsync();
+			.GetStringAsync());
 		}
 
 		/// <summary>
@@ -97,15 +112,14 @@ namespace Peloton
 		/// </summary>
 		public async Task<string> GetRawWorkoutByIdAsync(string id)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/workout/{id}"
+			return await CallAsync(auth => $"{BaseUrl}/workout/{id}"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
 				.SetQueryParams(new
 				{
 					joins = "ride,ride.instructor"
 				})
-				.GetStringAsync();
+				.GetStringAsync());
 		}
 
 		/// <summary>
@@ -113,15 +127,14 @@ namespace Peloton
 		/// </summary>
 		public async Task<string> GetRawWorkoutSamplesByIdAsync(string id)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/workout/{id}/performance_graph"
+			return await CallAsync(auth => $"{BaseUrl}/workout/{id}/performance_graph"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
 				.SetQueryParams(new
 				{
 					every_n = 1
 				})
-				.GetStringAsync();
+				.GetStringAsync());
 		}
 
 		/// <summary>
@@ -129,86 +142,78 @@ namespace Peloton
 		/// </summary>
 		public async Task<string> GetRawClassSegmentsAsync(string rideId)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/ride/{rideId}/details"
+			return await CallAsync(auth => $"{BaseUrl}/ride/{rideId}/details"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
-				.GetStringAsync();
+				.GetStringAsync());
 		}
 
 		public async Task<UserData> GetUserDataAsync()
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/me"
+			return await CallAsync(auth => $"{BaseUrl}/me"
 			.WithOAuthBearerToken(auth.Token.AccessToken)
 			.WithCommonHeaders()
-			.GetJsonAsync<UserData>();
+			.GetJsonAsync<UserData>());
 		}
 
 		public async Task<Workout> GetWorkoutByIdAsync(string id)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/workout/{id}"
+			return await CallAsync(auth => $"{BaseUrl}/workout/{id}"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
 				.SetQueryParams(new
 				{
 					joins = "ride,ride.instructor"
 				})
-				.GetJsonAsync<Workout>();
+				.GetJsonAsync<Workout>());
 		}
 
 		public async Task<WorkoutSamples> GetWorkoutSamplesByIdAsync(string id)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/workout/{id}/performance_graph"
+			return await CallAsync(auth => $"{BaseUrl}/workout/{id}/performance_graph"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
 				.SetQueryParams(new
 				{
 					every_n = 1
 				})
-				.GetJsonAsync<WorkoutSamples>();
+				.GetJsonAsync<WorkoutSamples>());
 		}
 
 		public async Task<PelotonChallenges> GetJoinedChallengesAsync(int userId)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/user/{auth.UserId}/challenges/current"
+			return await CallAsync(auth => $"{BaseUrl}/user/{auth.UserId}/challenges/current"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
 				.SetQueryParams(new
 				{
 					has_joined = true
 				})
-				.GetJsonAsync<PelotonChallenges>();
+				.GetJsonAsync<PelotonChallenges>());
 		}
 
 		public async Task<PelotonUserChallengeDetail> GetUserChallengeDetailsAsync(int userId, string challengeId)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/user/{auth.UserId}/challenge/{challengeId}"
+			return await CallAsync(auth => $"{BaseUrl}/user/{auth.UserId}/challenge/{challengeId}"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
-				.GetJsonAsync<PelotonUserChallengeDetail>();
+				.GetJsonAsync<PelotonUserChallengeDetail>());
 		}
 
 		public async Task<RideSegments> GetClassSegmentsAsync(string rideId)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/ride/{rideId}/details"
+			return await CallAsync(auth => $"{BaseUrl}/ride/{rideId}/details"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
-				.GetJsonAsync<RideSegments>();
+				.GetJsonAsync<RideSegments>());
 		}
 
 		public async Task<PelotonResponse<Ride>> GetCatalogClassesAsync(string browseCategory, int limit)
 		{
-			var auth = await GetAuthAsync();
 			// /v2/ride/filter is the Peloton catalog browse endpoint.
 			// sort_by=difficulty_estimate is valid but slow (~10-15s); original_air_time is NOT valid (404).
 			// Use 60s timeout and a modest limit to avoid server-side query stalls.
-			return await $"{BaseUrl}/v2/ride/filter"
+			return await CallAsync(auth => $"{BaseUrl}/v2/ride/filter"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
 				.SetQueryParams(new
@@ -220,7 +225,7 @@ namespace Peloton
 					joins = "ride.instructor"
 				})
 				.WithTimeout(60)
-				.GetJsonAsync<PelotonResponse<Ride>>();
+				.GetJsonAsync<PelotonResponse<Ride>>());
 		}
 	}
 }

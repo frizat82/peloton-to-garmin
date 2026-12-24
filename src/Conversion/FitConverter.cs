@@ -233,14 +233,14 @@ namespace Conversion
 					if (speedMetrics is object && i < speedMetrics.Values.Length)
 						record.SetSpeed(ConvertToMetersPerSecond(speedMetrics.GetValue(i), speedMetrics.Display_Unit));
 
-					if (hrMetrics is object && i < hrMetrics.Values.Length)
-						record.SetHeartRate((byte)hrMetrics.Values[i]);
+					if (hrMetrics is object && i < hrMetrics.Values.Length && hrMetrics.Values[i] is double heartRate)
+						record.SetHeartRate((byte)heartRate);
 
-					if (cadenceMetrics is object && i < cadenceMetrics.Values.Length)
-						record.SetCadence((byte)cadenceMetrics.Values[i]);
+					if (cadenceMetrics is object && i < cadenceMetrics.Values.Length && cadenceMetrics.Values[i] is double cadence)
+						record.SetCadence((byte)cadence);
 
-					if (outputMetrics is object && i < outputMetrics.Values.Length)
-						record.SetPower((ushort)outputMetrics.Values[i]);
+					if (outputMetrics is object && i < outputMetrics.Values.Length && outputMetrics.Values[i] is double power)
+						record.SetPower((ushort)power);
 
 					if (resistanceMetrics is object && i < resistanceMetrics.Values.Length)
 					{
@@ -497,7 +497,9 @@ namespace Conversion
 					workoutStep.SetTargetType(WktStepTarget.Cadence);
 					workoutStep.SetCustomTargetValueHigh(currentCadenceUpper);
 					workoutStep.SetCustomTargetValueLow(currentCadenceLower);
-					workoutStep.SetIntensity(currentCadenceUpper > 60 ? Intensity.Active : Intensity.Rest);
+					// Rowing targets are stroke rates, around 18-32 even at full effort.
+					var restCadence = sport == Sport.Rowing ? 0 : 60;
+					workoutStep.SetIntensity(currentCadenceUpper > restCadence ? Intensity.Active : Intensity.Rest);
 
 					lapMesg = new LapMesg();
 					var lapStartTime = new Dynastream.Fit.DateTime(startTime);

@@ -13,12 +13,20 @@ namespace Common.Stateful
 
 		public bool IsValid(PelotonSettings settings)
 		{
-			return Email == settings.Email
-				&& Password == settings.Password
+			return IsFor(settings)
 				&& !string.IsNullOrEmpty(UserId)
 				&& !string.IsNullOrEmpty(Token.AccessToken)
 				&& ExpiresAt > DateTime.UtcNow;
 		}
+
+		public bool CanRefresh(PelotonSettings settings)
+		{
+			return IsFor(settings)
+				&& !string.IsNullOrEmpty(UserId)
+				&& !string.IsNullOrWhiteSpace(Token?.RefreshToken);
+		}
+
+		private bool IsFor(PelotonSettings settings) => Email == settings.Email && Password == settings.Password;
 	}
 
 	public class Token

@@ -117,6 +117,12 @@ namespace Sync
 				return response;
 			}
 
+			// Workouts Peloton couldn't return are not marked synced, so the next sync tries them again.
+			var unfinishedWorkoutIds = workoutIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+			unfinishedWorkoutIds.ExceptWith(workouts.Select(w => w?.Workout?.Id).Where(id => id is not null)!);
+			foreach (var id in unfinishedWorkoutIds)
+				response.Errors.Add(new ServiceError() { Message = $"Failed to download workout {id} from Peloton. It will be tried again on the next sync." });
+
 			// Materialize immediately to avoid repeated enumeration of the LINQ chain
 			var filteredWorkouts = workouts.Where(w =>
 								{
@@ -222,6 +228,13 @@ namespace Sync
 				var mergeResults = await _enrichmentService.EnrichAsync(stackedWorkouts.Where(w => !failedWorkouts.Contains(w)).ToList());
 				response.MergeResults = mergeResults;
 
+				foreach (var failed in mergeResults.Where(r => r.MergeStatus != MergeStatus.Success))
+					response.Errors.Add(new ServiceError() { Message = $"Failed to merge '{failed.PelotonWorkoutTitle}' into its Garmin activity. {failed.StatusDetail}" });
+
+				unfinishedWorkoutIds.UnionWith(mergeResults.Where(r => r.ShouldRetry).SelectMany(r => StackedWorkoutsCalculator.GetConstituentWorkoutIds(r.PelotonWorkoutId)));
+
+				// Failed merges are not uploaded either: the watch activity is usually still in Garmin, so that would
+				// leave the workout there twice.
 				if (mergeResults.Any() && _fileHandler.DirExists(settings.App.UploadDirectory))
 				{
 					// Match each file by checking whether any constituent workout ID is a prefix of the filename.
@@ -239,6 +252,11 @@ namespace Sync
 						}
 					}
 				}
+
+				// Record finished merges now: if the upload below fails, the next sync must not merge them again.
+				var finishedMergeIds = mergeResults.Where(r => !r.ShouldRetry).SelectMany(r => StackedWorkoutsCalculator.GetConstituentWorkoutIds(r.PelotonWorkoutId)).ToList();
+				if (finishedMergeIds.Count > 0)
+					await _syncedWorkoutsDb.MarkSyncedAsync(finishedMergeIds);
 			}
 			catch (Exception e)
 			{
@@ -294,10 +312,10 @@ namespace Sync
 			}
 
 			response.SyncSuccess = true;
-			var failedWorkoutIds = failedWorkouts.SelectMany(w => StackedWorkoutsCalculator.GetConstituentWorkoutIds(w.Workout?.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-			var syncedWorkoutIds = workoutIds.Where(id => !failedWorkoutIds.Contains(id)).ToList();
-			if (failedWorkoutIds.Count > 0)
-				_logger.Warning("{Count} workout(s) failed to convert and will be retried on the next sync: {WorkoutIds}", failedWorkoutIds.Count, failedWorkoutIds);
+			unfinishedWorkoutIds.UnionWith(failedWorkouts.SelectMany(w => StackedWorkoutsCalculator.GetConstituentWorkoutIds(w.Workout?.Id)));
+			var syncedWorkoutIds = workoutIds.Where(id => !unfinishedWorkoutIds.Contains(id)).ToList();
+			if (unfinishedWorkoutIds.Count > 0)
+				_logger.Warning("{Count} workout(s) could not be downloaded, converted or merged and will be retried on the next sync: {WorkoutIds}", unfinishedWorkoutIds.Count, unfinishedWorkoutIds);
 			_logger.Information("Sync complete: {Count} workout(s) synced.", syncedWorkoutIds.Count);
 			await _syncedWorkoutsDb.MarkSyncedAsync(syncedWorkoutIds);
 			return response;
@@ -374,46 +392,43 @@ namespace Sync
 			var settings = await _settingsService.GetSettingsAsync();
 			syncTime.LastSyncTime = DateTime.Now;
 
+			async Task<SyncResult> FailAsync(string errorMessage, string userMessage, Exception? exception)
+			{
+				_logger.Error(exception, "{Message}", errorMessage);
+				activity?.AddTag("exception.message", exception?.Message);
+				activity?.AddTag("exception.stacktrace", exception?.StackTrace);
+
+				syncTime.SyncStatus = Status.UnHealthy;
+				syncTime.LastErrorMessage = errorMessage;
+				await _db.UpsertSyncStatusAsync(syncTime);
+
+				var response = new SyncResult();
+				response.SyncSuccess = false;
+				response.PelotonDownloadSuccess = false;
+				response.Errors.Add(new ServiceError() { Message = userMessage });
+				return response;
+			}
+
 			try
 			{
 				var recentWorkoutsServiceResult = await loader();
+				if (!recentWorkoutsServiceResult.Successful)
+				{
+					// Stop here: carrying on would report success, and calls Peloton again when it may just have refused the sign-in.
+					var errorMessage = $"Failed to fetch workouts from Peloton: {recentWorkoutsServiceResult.Error?.Message}";
+					return await FailAsync(errorMessage, errorMessage, recentWorkoutsServiceResult.Error?.Exception);
+				}
 				recentWorkouts = recentWorkoutsServiceResult.Result;
 			}
 			catch (ArgumentException ae)
 			{
 				var errorMessage = $"Failed to fetch workouts from Peloton: {ae.Message}";
-
-				_logger.Error(ae, errorMessage);
-				activity?.AddTag("exception.message", ae.Message);
-				activity?.AddTag("exception.stacktrace", ae.StackTrace);
-
-				syncTime.SyncStatus = Status.UnHealthy;
-				syncTime.LastErrorMessage = errorMessage;
-				await _db.UpsertSyncStatusAsync(syncTime);
-
-				var response = new SyncResult();
-				response.SyncSuccess = false;
-				response.PelotonDownloadSuccess = false;
-				response.Errors.Add(new ServiceError() { Message = $"{errorMessage}" });
-				return response;
+				return await FailAsync(errorMessage, errorMessage, ae);
 			}
 			catch (Exception ex)
 			{
-				var errorMessage = "Failed to fetch workouts from Peloton.";
-
-				_logger.Error(ex, errorMessage);
-				activity?.AddTag("exception.message", ex.Message);
-				activity?.AddTag("exception.stacktrace", ex.StackTrace);
-
-				syncTime.SyncStatus = Status.UnHealthy;
-				syncTime.LastErrorMessage = errorMessage;
-				await _db.UpsertSyncStatusAsync(syncTime);
-
-				var response = new SyncResult();
-				response.SyncSuccess = false;
-				response.PelotonDownloadSuccess = false;
-				response.Errors.Add(new ServiceError() { Message = $"{errorMessage} Check logs for more details." });
-				return response;
+				const string errorMessage = "Failed to fetch workouts from Peloton.";
+				return await FailAsync(errorMessage, $"{errorMessage} Check logs for more details.", ex);
 			}
 
 			var completedWorkouts = FilterToCompletedWorkoutIds(recentWorkouts);

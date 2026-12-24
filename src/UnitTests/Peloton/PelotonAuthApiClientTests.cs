@@ -1,11 +1,23 @@
+using Common;
+using Common.Database;
 using Common.Dto;
 using Common.Service;
+using Common.Stateful;
 using FluentAssertions;
+using Flurl.Http;
 using Flurl.Http.Testing;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Moq;
 using NUnit.Framework;
 using Peloton.Auth;
 using Peloton.Dto;
+using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace UnitTests.PelotonTests
@@ -46,6 +58,151 @@ namespace UnitTests.PelotonTests
 
 			(await act.Should().ThrowAsync<PelotonAuthenticationError>())
 				.WithMessage("*HTTP 403*access_denied*");
+		}
+
+		private const string TokenUrl = "https://auth.onepeloton.com/oauth/token";
+
+		/// <summary>A client whose saved sign-in is <paramref name="saved"/>, using the real sign-in cache.</summary>
+		private static (PelotonAuthApiClient Client, ISettingsService Settings) BuildClient(PelotonApiAuthentication saved)
+		{
+			var settings = new Settings();
+			settings.Peloton.Email = "rider@example.com";
+			settings.Peloton.Password = "not-a-real-password";
+			var db = new Mock<ISettingsDb>();
+			db.Setup(d => d.GetSettingsAsync(1)).ReturnsAsync(settings);
+			var service = new SettingsService(db.Object, new MemoryCache(new MemoryCacheOptions()), new ConfigurationBuilder().Build(), Mock.Of<IFileHandling>());
+			if (saved is not null)
+				service.SetPelotonApiAuthentication(saved);
+			return (new PelotonAuthApiClient(service), service);
+		}
+
+		private static PelotonApiAuthentication SavedSignIn(TimeSpan expiresIn) => new()
+		{
+			Email = "rider@example.com",
+			Password = "not-a-real-password",
+			UserId = "user1",
+			Token = new Token() { AccessToken = "old-access", RefreshToken = "old-refresh" },
+			ExpiresAt = DateTime.UtcNow + expiresIn,
+		};
+
+		/// <summary>Fakes a full password login: the login page, the credentials, the redirect with a code, and the token.</summary>
+		private static void FakePasswordLogin(HttpTest http, int expiresIn = 172800)
+		{
+			http.ForCallsTo("*/authorize*").RespondWith("", 200, new { Set_Cookie = "_csrf=token; Path=/usernamepassword/login" });
+			http.ForCallsTo("*/usernamepassword/login").RespondWith("", 200, new { Location = "https://members.onepeloton.com/callback?code=abc" });
+			http.ForCallsTo("*/callback*").RespondWith("");
+			http.ForCallsTo(TokenUrl).WithRequestBody("*authorization_code*").RespondWithJson(new { access_token = "login-access", refresh_token = "login-refresh", expires_in = expiresIn });
+			http.ForCallsTo("*/api/me").RespondWithJson(new { id = "user1" });
+		}
+
+		private static void FakeRefresh(HttpTest http, object body, int status = 200) =>
+			http.ForCallsTo(TokenUrl).WithRequestBody("*grant_type=refresh_token*").RespondWithJson(body, status);
+
+		private static int PasswordLogins(HttpTest http) => http.CallLog.Count(c => c.Request.Url.Path.EndsWith("/usernamepassword/login"));
+
+		[TestCase(172800, 47)]
+		[TestCase(3600, 0.5)]
+		public async Task Authenticate_ReadsTheTokenLifetimeAsSeconds(int expiresIn, double expectedHours)
+		{
+			using var http = new HttpTest();
+			FakePasswordLogin(http, expiresIn);
+			var (client, _) = BuildClient(null);
+
+			var auth = await client.Authenticate();
+
+			auth.ExpiresAt.Should().BeCloseTo(DateTime.UtcNow.AddHours(expectedHours), TimeSpan.FromMinutes(1));
+		}
+
+		[Test]
+		public async Task Authenticate_WhenExpired_UsesTheRefreshToken_AndKeepsItIfNoNewOneIsSent()
+		{
+			using var http = new HttpTest();
+			FakeRefresh(http, new { access_token = "new-access", expires_in = 172800 });
+			var (client, settings) = BuildClient(SavedSignIn(TimeSpan.FromHours(-1)));
+
+			var auth = await client.Authenticate();
+
+			auth.Token.AccessToken.Should().Be("new-access");
+			auth.UserId.Should().Be("user1");
+			settings.GetPelotonApiAuthentication("rider@example.com").Token.RefreshToken.Should().Be("old-refresh");
+			http.CallLog.Should().ContainSingle();
+		}
+
+		[Test]
+		public async Task Authenticate_WhenRefreshFailsTemporarily_KeepsTheRefreshToken_AndDoesNotLogIn()
+		{
+			using var http = new HttpTest();
+			FakeRefresh(http, new { error = "unavailable" }, 503);
+			var (client, settings) = BuildClient(SavedSignIn(TimeSpan.FromHours(-1)));
+
+			await client.Invoking(c => c.Authenticate()).Should().ThrowAsync<FlurlHttpException>();
+
+			settings.GetPelotonApiAuthentication("rider@example.com").Token.RefreshToken.Should().Be("old-refresh");
+			http.CallLog.Should().ContainSingle();
+		}
+
+		[Test]
+		public async Task Authenticate_WhenTheRefreshTokenIsRejected_LogsInOnce()
+		{
+			using var http = new HttpTest();
+			FakeRefresh(http, new { error = "invalid_grant" }, 403);
+			FakePasswordLogin(http);
+			var (client, _) = BuildClient(SavedSignIn(TimeSpan.FromHours(-1)));
+
+			var auth = await client.Authenticate();
+
+			auth.Token.AccessToken.Should().Be("login-access");
+			PasswordLogins(http).Should().Be(1);
+		}
+
+		[Test]
+		public async Task Authenticate_WhenCalledInParallel_SharesOneLogin([Values] bool loginSucceeds)
+		{
+			// The login can't finish until every caller has asked for one.
+			var allAsked = new TaskCompletionSource();
+			using var http = new HttpTest();
+			if (loginSucceeds)
+				http.ForCallsTo(TokenUrl).RespondWith(() => new HeldBackContent(allAsked.Task, """{"access_token":"login-access","expires_in":172800}"""));
+			else
+				http.ForCallsTo("*/usernamepassword/login").RespondWith(() => new HeldBackContent(allAsked.Task, "{}"), 429);
+			FakePasswordLogin(http);
+			var (client, _) = BuildClient(null);
+
+			var calls = Enumerable.Range(0, 10).Select(_ => client.Authenticate()).ToList();
+			allAsked.SetResult();
+			try { await Task.WhenAll(calls); } catch (PelotonAuthenticationError) { }
+
+			calls.Should().OnlyContain(c => c.IsCompletedSuccessfully == loginSucceeds);
+			PasswordLogins(http).Should().Be(1);
+		}
+
+		private class HeldBackContent(Task until, string body) : HttpContent
+		{
+			protected override async Task SerializeToStreamAsync(Stream stream, TransportContext context)
+			{
+				await until;
+				await stream.WriteAsync(Encoding.UTF8.GetBytes(body));
+			}
+
+			protected override bool TryComputeLength(out long length)
+			{
+				length = 0;
+				return false;
+			}
+		}
+
+		[Test]
+		public async Task Reauthenticate_ReplacesARefusedSignInOnlyOnce()
+		{
+			using var http = new HttpTest();
+			FakeRefresh(http, new { access_token = "new-access", refresh_token = "new-refresh", expires_in = 172800 });
+			var refused = SavedSignIn(TimeSpan.FromHours(40));
+			var (client, _) = BuildClient(refused);
+
+			(await client.ReauthenticateAsync(refused)).Token.AccessToken.Should().Be("new-access");
+			(await client.ReauthenticateAsync(refused)).Token.AccessToken.Should().Be("new-access");
+
+			http.CallLog.Should().ContainSingle();
 		}
 	}
 }

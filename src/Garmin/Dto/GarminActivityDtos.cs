@@ -124,6 +124,8 @@ public enum MergeStatus
 	Success,
 	OriginalRestored,
 	RestoreFailed,
+	/// <summary>The merge failed before the watch activity was replaced.</summary>
+	NotMerged,
 }
 
 public class GarminEnrichmentResult
@@ -138,4 +140,10 @@ public class GarminEnrichmentResult
 	public bool HasMatch { get; set; }
 	public MergeStatus MergeStatus { get; set; } = MergeStatus.Success;
 	public string? StatusDetail { get; set; }
+
+	/// <summary>
+	/// Whether the next sync should try again. Not after <see cref="MergeStatus.OriginalRestored"/>: the watch
+	/// activity is safe, and each new try would delete and upload it again.
+	/// </summary>
+	public bool ShouldRetry => MergeStatus is MergeStatus.NotMerged or MergeStatus.RestoreFailed;
 }

@@ -379,6 +379,53 @@ namespace UnitTests.Garmin
 			mocker.GetMock<IGarminApiClient>().Verify(c => c.UpdateActivityAsync(88, It.IsAny<GarminActivityUpdateRequest>(), It.IsAny<GarminApiAuthentication>()), Times.Once);
 		}
 
+		/// <summary>Until the watch activity is deleted a failed merge has changed nothing, so it must be tried again, not recorded as merged.</summary>
+		[TestCase("download")]
+		[TestCase("delete")]
+		public async Task FitMerge_WhenItFailsBeforeReplacingTheActivity_IsNotCountedAsMerged(string failingStep)
+		{
+			var (mocker, service, uploads) = BuildMerge(visibleAfterUploads: 1);
+			var api = mocker.GetMock<IGarminApiClient>();
+			if (failingStep == "download")
+				api.Setup(c => c.DownloadActivityFitAsync(WatchActivityId, It.IsAny<GarminApiAuthentication>())).ThrowsAsync(new Exception("Garmin down"));
+			else
+				api.Setup(c => c.DeleteActivityAsync(WatchActivityId, It.IsAny<GarminApiAuthentication>())).ThrowsAsync(new Exception("Garmin down"));
+
+			var result = (await service.EnrichAsync(new[] { BuildWorkout("w1") })).Single();
+
+			result.MergeStatus.Should().Be(MergeStatus.NotMerged);
+			result.ShouldRetry.Should().BeTrue();
+			result.StatusDetail.Should().Contain("Garmin down");
+			uploads.Should().BeEmpty();
+			mocker.GetMock<IGarminMergeDb>().Verify(db => db.SaveAsync(It.IsAny<GarminMergeRecord>()), Times.Never);
+		}
+
+		[Test]
+		public async Task EnrichAsync_WhenUpdatingTheActivityFails_IsNotCountedAsMerged()
+		{
+			var (mocker, service, _) = BuildMerge(visibleAfterUploads: null);
+			mocker.GetMock<ISettingsService>().Setup(s => s.GetSettingsAsync()).ReturnsAsync(BuildSettings());
+			mocker.GetMock<IGarminApiClient>()
+				.Setup(c => c.UpdateActivityAsync(WatchActivityId, It.IsAny<GarminActivityUpdateRequest>(), It.IsAny<GarminApiAuthentication>()))
+				.ThrowsAsync(new Exception("Garmin down"));
+
+			var result = (await service.EnrichAsync(new[] { BuildWorkout("w1") })).Single();
+
+			result.MergeStatus.Should().Be(MergeStatus.NotMerged);
+		}
+
+		/// <summary>The merge is already in Garmin by then, so failing here would merge it again next sync.</summary>
+		[Test]
+		public async Task FitMerge_WhenSavingTheHistoryFails_StillCountsAsMerged()
+		{
+			var (mocker, service, _) = BuildMerge(visibleAfterUploads: 1);
+			mocker.GetMock<IGarminMergeDb>().Setup(db => db.SaveAsync(It.IsAny<GarminMergeRecord>())).ThrowsAsync(new IOException("disk full"));
+
+			var result = (await service.EnrichAsync(new[] { BuildWorkout("w1") })).Single();
+
+			result.MergeStatus.Should().Be(MergeStatus.Success);
+		}
+
 		/// <summary>An unrelated activity later the same day must not be taken for the merged upload.</summary>
 		[Test]
 		public async Task FitMerge_IgnoresNewActivitiesAtOtherTimesOfDay()

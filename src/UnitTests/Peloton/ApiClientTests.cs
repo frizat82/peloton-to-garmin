@@ -1,4 +1,6 @@
 ﻿using Common.Stateful;
+using FluentAssertions;
+using Flurl.Http;
 using Flurl.Http.Testing;
 using Moq;
 using Moq.AutoMock;
@@ -55,6 +57,28 @@ namespace UnitTests.PelotonTests
 			await apiClient.GetWorkoutSamplesByIdAsync("0");
 
 			httpMock.ShouldHaveMadeACall();
+		}
+
+		[Test]
+		public async Task WhenPelotonRefusesTheSavedSignIn_GetsANewOne_AndTriesOnceMore([Values] bool newOneWorks)
+		{
+			var autoMocker = new AutoMocker();
+			var apiClient = autoMocker.CreateInstance<ApiClient>();
+			var refused = new PelotonApiAuthentication() { Token = new() { AccessToken = "refused" } };
+			var auth = autoMocker.GetMock<IPelotonAuthApiClient>();
+			auth.Setup(x => x.Authenticate()).ReturnsAsync(refused);
+			auth.Setup(x => x.ReauthenticateAsync(refused)).ReturnsAsync(new PelotonApiAuthentication() { Token = new() { AccessToken = "new" } });
+
+			using var http = new HttpTest();
+			http.RespondWith("", 401);
+			http.RespondWith("{}", newOneWorks ? 200 : 401);
+
+			var act = () => apiClient.GetWorkoutByIdAsync("0");
+
+			if (newOneWorks) await act.Should().NotThrowAsync();
+			else await act.Should().ThrowAsync<FlurlHttpException>();
+			http.CallLog.Should().HaveCount(2);
+			http.ShouldHaveCalled("*/workout/0*").WithOAuthBearerToken("new").Times(1);
 		}
 	}
 }

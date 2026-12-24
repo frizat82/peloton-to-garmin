@@ -11,6 +11,7 @@ using Moq.AutoMock;
 using NUnit.Framework;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace UnitTests.Conversion
@@ -166,6 +167,67 @@ namespace UnitTests.Conversion
 			}
 		}
 
+		private static async Task<ICollection<Mesg>> ConvertAsync(FitnessDiscipline discipline, WorkoutSamples samples)
+		{
+			var autoMocker = new AutoMocker();
+			var converter = autoMocker.CreateInstance<ConverterInstance>();
+			autoMocker.GetMock<ISettingsService>()
+				.Setup(x => x.GetCustomDeviceInfoAsync(It.IsAny<Workout>()))
+				.ReturnsAsync(GarminDevices.TACXDevice);
+
+			samples.Summaries = new List<Summary>();
+			samples.Segment_List = new List<Segment>();
+			var workout = new Workout() { Id = "1", Name = "test", Fitness_Discipline = discipline, Start_Time = 1700000000, Ride = new Ride() { Title = "test" } };
+			return await converter.Convert(new P2GWorkout() { Workout = workout, WorkoutSamples = samples }, new Settings());
+		}
+
+		[TestCase(FitnessDiscipline.Caesar, 24, Intensity.Active)]
+		[TestCase(FitnessDiscipline.Caesar, 0, Intensity.Rest)]
+		[TestCase(FitnessDiscipline.Cycling, 90, Intensity.Active)]
+		[TestCase(FitnessDiscipline.Cycling, 60, Intensity.Rest)]
+		public async Task Fit_Converter_OnlyMarksRestSectionsAsRest(FitnessDiscipline discipline, int cadence, Intensity expected)
+		{
+			// A section only becomes a step once the next one starts.
+			var targets = new[] { cadence, cadence, 100, 100 };
+			var samples = new WorkoutSamples()
+			{
+				Seconds_Since_Pedaling_Start = new List<int>() { 1, 2, 3, 4 },
+				Metrics = new List<Metric>(),
+				Target_Performance_Metrics = new TargetPerformanceMetrics()
+				{
+					Target_Graph_Metrics = new List<TargetGraphMetrics>()
+					{
+						new() { Type = "cadence", Graph_Data = new GraphData() { Lower = new[] { 1, 1, 90, 90 }, Upper = targets } }
+					}
+				},
+			};
+
+			var messages = await ConvertAsync(discipline, samples);
+
+			messages.OfType<WorkoutStepMesg>().First().GetIntensity().Should().Be(expected);
+		}
+
+		[Test]
+		public async Task Fit_Converter_LeavesOutMissingSamples()
+		{
+			Metric Samples(string slug) => new() { Slug = slug, Values = new double?[] { 100, null } };
+			var samples = new WorkoutSamples()
+			{
+				Seconds_Since_Pedaling_Start = new List<int>() { 1, 2 },
+				Metrics = new List<Metric>() { Samples("heart_rate"), Samples("cadence"), Samples("output") },
+			};
+
+			var records = (await ConvertAsync(FitnessDiscipline.Cycling, samples)).OfType<RecordMesg>().ToList();
+
+			records.Should().HaveCount(2);
+			records[0].GetHeartRate().Should().Be(100);
+			records[0].GetCadence().Should().Be(100);
+			records[0].GetPower().Should().Be(100);
+			records[1].GetHeartRate().Should().BeNull();
+			records[1].GetCadence().Should().BeNull();
+			records[1].GetPower().Should().BeNull();
+		}
+
 		private class ConverterInstance : FitConverter
 		{
 			private IOWrapper fileHandler = new IOWrapper();
@@ -185,6 +247,8 @@ namespace UnitTests.Conversion
 
 				return converted.Item2;
 			}
+
+			public async Task<ICollection<Mesg>> Convert(P2GWorkout workout, Settings settings) => (await ConvertInternalAsync(workout, settings)).Item2;
 
 			public DeviceInfoMesg GetDeviceInfo(GarminDeviceInfo deviceInfo, Dynastream.Fit.DateTime startTime)
 			{
