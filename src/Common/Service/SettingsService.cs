@@ -159,7 +159,8 @@ public class SettingsService : ISettingsService
 		lock (_lock)
 		{
 			var key = $"{PelotonApiAuthKey}:{authentication.Email}";
-			_cache.Set(key, authentication, new MemoryCacheEntryOptions() { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15) });
+			// Kept past ExpiresAt, because the refresh token is still needed then to avoid another password login.
+			_cache.Set(key, authentication);
 		}
 	}
 

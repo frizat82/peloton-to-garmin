@@ -184,20 +184,15 @@ public class BackgroundSyncJob : BackgroundService
 		try
 		{
 			var result = await _syncService.SyncAsync(_config.Peloton.NumWorkoutsToDownload, forceStackClasses: false);
-			if (result.SyncSuccess)
-			{
-				Health.Set(HealthStatus.Healthy);
-				await notifier.SendSuccessAsync(result.MergeResults?.Count ?? 0);
-			}
-			else
-			{
-				Health.Set(HealthStatus.UnHealthy);
-				var errorMsg = result.Errors?.Count > 0
-					? string.Join("; ", System.Linq.Enumerable.Select(result.Errors, e => e.Message))
-					: "Unknown error — check logs.";
-				await notifier.SendFailureAsync(errorMsg);
-			}
+			Health.Set(result.SyncSuccess ? HealthStatus.Healthy : HealthStatus.UnHealthy);
 
+			// A sync can succeed while some of its workouts fail.
+			if (result.SyncSuccess && result.Errors.Count == 0)
+				await notifier.SendSuccessAsync(result.MergeResults.Count);
+			else
+				await notifier.SendFailureAsync(result.Errors.Count > 0
+					? string.Join("; ", result.Errors.Select(e => e.Message))
+					: "Unknown error — check logs.");
 		}
 		catch (Exception e)
 		{

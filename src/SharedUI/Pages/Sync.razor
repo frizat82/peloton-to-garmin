@@ -270,7 +270,11 @@ else if (_previewItems != null)
 			if (result.SyncSuccess)
 			{
 				_lastSyncMergeResults = result.MergeResults?.Any() == true ? result.MergeResults : null;
-				_toaster.AddInformation("Successfully synced selected workouts.");
+				if (result.Errors is null || !result.Errors.Any())
+					_toaster.AddInformation("Successfully synced selected workouts.");
+				else
+					foreach (var error in result.Errors)
+						_toaster.AddError(error.Message);
 			}
 			else
 			{

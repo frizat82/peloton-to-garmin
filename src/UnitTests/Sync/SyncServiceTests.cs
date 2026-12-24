@@ -2,6 +2,7 @@
 using Common.Dto;
 using Common.Dto.Peloton;
 using Common.Service;
+using Common.Stateful;
 using Conversion;
 using Core.GitHub;
 using FluentAssertions;
@@ -17,6 +18,7 @@ using Sync.Database;
 using Sync.Dto;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using UnitTests.UnitTestHelpers;
@@ -160,7 +162,7 @@ namespace UnitTests.Sync
 			var syncStatus = new SyncServiceStatus();
 			db.Setup(x => x.GetSyncStatusAsync()).Returns(Task.FromResult(syncStatus));
 			peloton.Setup(x => x.GetRecentWorkoutsAsync(0)).ReturnsAsync(new List<Workout>() { new Workout() { Status = "COMPLETE", Id = "1" } }.AsServiceResult());
-			peloton.Setup(x => x.GetWorkoutDetailsAsync(It.IsAny<ICollection<Workout>>())).ReturnsAsync(new P2GWorkout[] { new P2GWorkout() });
+			peloton.Setup(x => x.GetWorkoutDetailsAsync(It.IsAny<ICollection<Workout>>())).ReturnsAsync(new P2GWorkout[] { new P2GWorkout() { Workout = new Workout() { Id = "1" } } });
 
 			// ACT
 			var response = await service.SyncAsync(0);
@@ -202,7 +204,7 @@ namespace UnitTests.Sync
 
 			var syncStatus = new SyncServiceStatus();
 			db.Setup(x => x.GetSyncStatusAsync()).Returns(Task.FromResult(syncStatus));
-			peloton.Setup(x => x.GetWorkoutDetailsAsync(It.IsAny<ICollection<Workout>>())).ReturnsAsync(new P2GWorkout[] { new P2GWorkout() });
+			peloton.Setup(x => x.GetWorkoutDetailsAsync(It.IsAny<ICollection<Workout>>())).ReturnsAsync(new P2GWorkout[] { new P2GWorkout() { Workout = new Workout() { Id = "1" } } });
 
 			peloton.Setup(x => x.GetRecentWorkoutsAsync(It.IsAny<int>()))
 				.ReturnsAsync(new List<Workout>()
@@ -531,6 +533,125 @@ namespace UnitTests.Sync
 
 			response.SyncSuccess.Should().BeTrue();
 			ftp.Verify(f => f.SyncCyclingFtpAsync(userData), Times.Once);
+		}
+
+		[Test]
+		public async Task SyncAsync_When_PelotonReportsFailure_Should_FailTheSync_AndNotCallPelotonAgain()
+		{
+			var mocker = new AutoMocker();
+			var service = mocker.CreateInstance<SyncService>();
+			mocker.GetMock<ISettingsService>().Setup(s => s.GetSettingsAsync()).ReturnsAsync(new Settings());
+			var lastSuccess = new DateTime(2026, 1, 2);
+			var syncStatus = new SyncServiceStatus() { LastSuccessfulSyncTime = lastSuccess };
+			var db = mocker.GetMock<ISyncStatusDb>();
+			db.Setup(x => x.GetSyncStatusAsync()).ReturnsAsync(syncStatus);
+			var peloton = mocker.GetMock<IPelotonService>();
+			peloton.Setup(x => x.GetRecentWorkoutsAsync(5)).ReturnsAsync(new ServiceResult<ICollection<Workout>>()
+			{
+				Successful = false,
+				Error = new ServiceError() { Message = "Peloton blocked sign-in" },
+			});
+
+			var response = await service.SyncAsync(5);
+
+			response.SyncSuccess.Should().BeFalse();
+			response.PelotonDownloadSuccess.Should().BeFalse();
+			response.Errors.Should().ContainSingle().Which.Message.Should().Contain("Peloton blocked sign-in");
+			syncStatus.SyncStatus.Should().Be(Status.UnHealthy);
+			syncStatus.LastErrorMessage.Should().Contain("Peloton blocked sign-in");
+			syncStatus.LastSuccessfulSyncTime.Should().Be(lastSuccess);
+			db.Verify(x => x.UpsertSyncStatusAsync(syncStatus), Times.Once);
+			peloton.Verify(x => x.GetRecentWorkoutsAsync(5), Times.Once);
+			peloton.VerifyNoOtherCalls();
+		}
+
+		[Test]
+		public async Task SyncAsync_When_AWorkoutCannotBeDownloaded_Should_NotMarkItSynced()
+		{
+			var (service, mocker, synced) = BuildSync("good");
+
+			var response = await service.SyncAsync(new[] { "good", "missing" });
+
+			response.SyncSuccess.Should().BeTrue();
+			response.Errors.Should().ContainSingle().Which.Message.Should().Contain("missing");
+			synced.Should().Equal("good");
+		}
+
+		[TestCase(MergeStatus.Success, false, true, 0)]
+		[TestCase(MergeStatus.OriginalRestored, false, true, 1)]
+		[TestCase(MergeStatus.RestoreFailed, false, true, 1)]
+		[TestCase(MergeStatus.NotMerged, false, true, 1)]
+		[TestCase(MergeStatus.NotMerged, true, false, 1)]
+		public async Task SyncAsync_MarksAMergedWorkoutSynced_UnlessItShouldBeRetried(MergeStatus status, bool shouldRetry, bool expectSynced, int expectedErrors)
+		{
+			var (service, mocker, synced) = BuildSync("other", "a,b");
+			mocker.GetMock<IGarminActivityEnrichmentService>().Setup(e => e.EnrichAsync(It.IsAny<IEnumerable<P2GWorkout>>()))
+				.ReturnsAsync(new List<GarminEnrichmentResult> { new() { PelotonWorkoutId = "a,b", HasMatch = true, MergeStatus = status, ShouldRetry = shouldRetry } });
+
+			var response = await service.SyncAsync(new[] { "other", "a", "b" });
+
+			response.Errors.Should().HaveCount(expectedErrors);
+			synced.Distinct().Should().BeEquivalentTo(expectSynced ? new[] { "other", "a", "b" } : new[] { "other" });
+		}
+
+		[Test]
+		public async Task SyncAsync_When_MergeFails_Should_NotUploadASecondActivity()
+		{
+			var (service, mocker, _) = BuildSync("a");
+			var workingDir = Directory.CreateTempSubdirectory("p2g_test_");
+			var originalWorkingDir = Statics.DefaultTempDirectory;
+			Statics.DefaultTempDirectory = workingDir.FullName;
+			try
+			{
+				var settings = new Settings();
+				Directory.CreateDirectory(settings.App.UploadDirectory);
+				var file = Path.Join(settings.App.UploadDirectory, "a_ride.fit");
+				File.WriteAllText(file, "");
+				mocker.GetMock<ISettingsService>().Setup(s => s.GetSettingsAsync()).ReturnsAsync(settings);
+				mocker.GetMock<IFileHandling>().Setup(f => f.DirExists(settings.App.UploadDirectory)).Returns(true);
+				mocker.GetMock<IGarminActivityEnrichmentService>().Setup(e => e.EnrichAsync(It.IsAny<IEnumerable<P2GWorkout>>()))
+					.ReturnsAsync(new List<GarminEnrichmentResult> { new() { PelotonWorkoutId = "a", HasMatch = true, MergeStatus = MergeStatus.NotMerged } });
+
+				await service.SyncAsync(new[] { "a" });
+
+				File.Exists(file).Should().BeFalse();
+			}
+			finally
+			{
+				Statics.DefaultTempDirectory = originalWorkingDir;
+				workingDir.Delete(recursive: true);
+			}
+		}
+
+		[Test]
+		public async Task SyncAsync_When_UploadFailsAfterAMerge_Should_OnlyMarkTheMergedWorkoutSynced()
+		{
+			var (service, mocker, synced) = BuildSync("merged", "other");
+			mocker.GetMock<IGarminActivityEnrichmentService>().Setup(e => e.EnrichAsync(It.IsAny<IEnumerable<P2GWorkout>>()))
+				.ReturnsAsync(new List<GarminEnrichmentResult> { new() { PelotonWorkoutId = "merged", HasMatch = true } });
+			mocker.GetMock<IGarminUploader>().Setup(x => x.UploadToGarminAsync()).ThrowsAsync(new Exception("Garmin down"));
+
+			var response = await service.SyncAsync(new[] { "merged", "other" });
+
+			response.SyncSuccess.Should().BeFalse();
+			synced.Should().Equal("merged");
+		}
+
+		/// <summary>A sync where Peloton returns the given workouts and they all convert. Synced collects the IDs marked as synced.</summary>
+		private static (SyncService Service, AutoMocker Mocker, List<string> Synced) BuildSync(params string[] workoutIds)
+		{
+			var mocker = new AutoMocker();
+			var service = mocker.CreateInstance<SyncService>();
+			mocker.GetMock<ISettingsService>().Setup(s => s.GetSettingsAsync()).ReturnsAsync(new Settings());
+			// Stacked workouts carry every member's ID, joined with commas; Peloton returns them one by one.
+			mocker.GetMock<IPelotonService>().Setup(x => x.GetWorkoutDetailsAsync(It.IsAny<ICollection<Workout>>()))
+				.ReturnsAsync(workoutIds.SelectMany(id => id.Split(',')).Select(id => new P2GWorkout() { Workout = new Workout() { Id = id } }).ToArray());
+			mocker.GetMock<IConverter>().Setup(c => c.ConvertAsync(It.IsAny<P2GWorkout>())).ReturnsAsync(new ConvertStatus() { Result = ConversionResult.Success });
+			mocker.GetMock<IGarminActivityEnrichmentService>().Setup(e => e.EnrichAsync(It.IsAny<IEnumerable<P2GWorkout>>())).ReturnsAsync(new List<GarminEnrichmentResult>());
+			var synced = new List<string>();
+			mocker.GetMock<ISyncedWorkoutsDb>().Setup(x => x.MarkSyncedAsync(It.IsAny<IEnumerable<string>>()))
+				.Callback((IEnumerable<string> ids) => synced.AddRange(ids)).Returns(Task.CompletedTask);
+			return (service, mocker, synced);
 		}
 	}
 }

@@ -124,6 +124,8 @@ public enum MergeStatus
 	Success,
 	OriginalRestored,
 	RestoreFailed,
+	/// <summary>The merge failed before the watch activity was replaced.</summary>
+	NotMerged,
 }
 
 public class GarminEnrichmentResult
@@ -138,4 +140,11 @@ public class GarminEnrichmentResult
 	public bool HasMatch { get; set; }
 	public MergeStatus MergeStatus { get; set; } = MergeStatus.Success;
 	public string? StatusDetail { get; set; }
+
+	/// <summary>
+	/// Whether the next sync should merge again. Only when Garmin could not be reached and nothing was changed there.
+	/// Once the watch activity has been deleted, another try could delete the restored one again, or put a
+	/// Peloton-only activity in the way of the backup.
+	/// </summary>
+	public bool ShouldRetry { get; set; }
 }

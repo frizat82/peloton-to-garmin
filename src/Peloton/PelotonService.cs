@@ -14,6 +14,8 @@ using System.Collections.Generic;
 using System.Dynamic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Metrics = Prometheus.Metrics;
@@ -36,6 +38,10 @@ namespace Peloton
 		/// <param name="pageIndex"></param>
 		/// <returns></returns>
 		Task<PagedPelotonResponse<Workout>> GetPelotonWorkoutsAsync(int pageSize, int pageIndex);
+		/// <summary>
+		/// Downloads the given workouts. Ones Peloton can't return are left out; throws if none could be downloaded
+		/// or Peloton refused the sign-in.
+		/// </summary>
 		Task<P2GWorkout[]> GetWorkoutDetailsAsync(ICollection<Workout> workoutIds);
 		Task<UserData> GetUserDataAsync();
 		/// <summary>
@@ -238,35 +244,36 @@ namespace Peloton
 			if (workoutIds is null || workoutIds.Count() <= 0) return new P2GWorkout[0];
 
 			var maxBatchSize = 25;
-			var tasks = new List<Task<P2GWorkout>>(maxBatchSize);
 			var results = new List<P2GWorkout>(workoutIds.Count);
-			var stack = new Stack<Workout>(workoutIds);
-			var batchSize = 0;
-			while (stack.TryPop(out var popped))
+			Exception firstFailure = null;
+			foreach (var batch in workoutIds.Reverse().Chunk(maxBatchSize))
 			{
-				batchSize++;
-				tasks.Add(GetWorkoutDetailsAsync(popped.Id));
+				_logger.Verbose($"Fetching Batch Size: {batch.Length}");
+				var downloads = await Task.WhenAll(batch.Select(w => TryGetWorkoutDetailsAsync(w.Id)));
 
-				if (batchSize >= maxBatchSize)
-				{
-					_logger.Verbose($"Fetching Batch Size: {batchSize}");
-					var awaited = await Task.WhenAll(tasks);
-					var successful = awaited.Where(t => t is object);
-					results.AddRange(successful);
-
-					batchSize = 0;
-					tasks.Clear();
-				}
+				results.AddRange(downloads.Select(d => d.Workout).Where(w => w is object));
+				firstFailure ??= downloads.Select(d => d.Failure).FirstOrDefault(f => f is object);
 			}
 
-			if (tasks.Any())
-			{
-				var awaited = await Task.WhenAll(tasks);
-				var successful = awaited.Where(t => t is object);
-				results.AddRange(successful);
-			}
+			// Every workout failing points at Peloton or the connection, not at one bad workout.
+			if (results.Count == 0 && firstFailure is object)
+				ExceptionDispatchInfo.Capture(firstFailure).Throw();
 
 			return results.ToArray();
+		}
+
+		/// <summary>One workout Peloton can't return must not hold up the others. Sign-in problems affect them all, so those are thrown.</summary>
+		private async Task<(P2GWorkout Workout, Exception Failure)> TryGetWorkoutDetailsAsync(string workoutId)
+		{
+			try
+			{
+				return (await GetWorkoutDetailsAsync(workoutId), null);
+			}
+			catch (Exception e) when (e is not PelotonAuthenticationError && e is not FlurlHttpException { StatusCode: (int)HttpStatusCode.Unauthorized })
+			{
+				_logger.Warning(e, "Failed to download workout {@WorkoutId} from Peloton, skipping it.", workoutId);
+				return (null, e);
+			}
 		}
 
 		public async Task<P2GWorkout> GetWorkoutDetailsAsync(string workoutId)

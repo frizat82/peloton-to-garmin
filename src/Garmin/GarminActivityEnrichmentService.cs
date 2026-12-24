@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -231,6 +232,12 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 				catch (Exception e)
 				{
 					_logger.Error(e, "Failed to enrich Garmin activity {GarminActivityId}. {Message}", garminActivityId, e.Message);
+					foreach (var (_, result) in group)
+					{
+						result.MergeStatus = MergeStatus.NotMerged;
+						result.StatusDetail = e.Message;
+						result.ShouldRetry = IsTemporary(e);
+					}
 				}
 			}
 		}
@@ -282,18 +289,36 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 			result.MergeStatus = mergeStatus;
 			result.StatusDetail = mergeStatusDetail;
 
-			await _mergeDb.SaveAsync(new GarminMergeRecord
+			try
 			{
-				PelotonWorkoutId = result.PelotonWorkoutId,
-				PelotonWorkoutTitle = result.PelotonWorkoutTitle,
-				GarminActivityId = garminActivityId,
-				MergedAt = DateTime.UtcNow,
-				Source = MergeSource.Auto,
-				Status = mergeStatus,
-				StatusDetail = mergeStatusDetail,
-			});
+				await _mergeDb.SaveAsync(new GarminMergeRecord
+				{
+					PelotonWorkoutId = result.PelotonWorkoutId,
+					PelotonWorkoutTitle = result.PelotonWorkoutTitle,
+					GarminActivityId = garminActivityId,
+					MergedAt = DateTime.UtcNow,
+					Source = MergeSource.Auto,
+					Status = mergeStatus,
+					StatusDetail = mergeStatusDetail,
+				});
+			}
+			catch (Exception e)
+			{
+				// Garmin is already updated; reporting a failure here would make the next sync merge again.
+				_logger.Warning(e, "Failed to save the merge history for workout {WorkoutId}: {Message}", result.PelotonWorkoutId, e.Message);
+			}
 		}
 	}
+
+	/// <summary>
+	/// Whether a Garmin call may work later. Others, such as an activity without a FIT file, fail the same way every time.
+	/// </summary>
+	private static bool IsTemporary(Exception e) => e switch
+	{
+		FlurlHttpException { StatusCode: null or 401 or 403 or 408 or 429 or >= 500 } => true,
+		HttpRequestException or TaskCanceledException or IOException => true,
+		_ => false,
+	};
 
 	/// <summary>
 	/// Every grouped class's exercises, in time order, with offsets shifted to be
@@ -331,17 +356,7 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 
 		_logger.Information("FIT merge: downloading watch FIT for Garmin activity {GarminActivityId}", garminActivityId);
 
-		byte[] watchFitBytes;
-		try
-		{
-			watchFitBytes = await _apiClient.DownloadActivityFitAsync(garminActivityId, auth);
-		}
-		catch (Exception e)
-		{
-			_logger.Warning(e, "FIT merge: failed to download watch FIT for activity {GarminActivityId} — skipping, no changes made. {Message}",
-				garminActivityId, e.Message);
-			return (MergeStatus.Success, null);
-		}
+		var watchFitBytes = await _apiClient.DownloadActivityFitAsync(garminActivityId, auth);
 
 		// Back up the original watch FIT before we delete anything — this is the
 		// safety copy the user can download from the WebUI to recover HR/GPS data
@@ -354,7 +369,18 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 			CombineExercises(group, primary.P2GWorkout.Workout.Start_Time), settings?.Format?.Strength?.DefaultSecondsPerRep ?? 0);
 
 		_logger.Information("FIT merge: deleting original Garmin activity {GarminActivityId} before uploading merged FIT", garminActivityId);
-		await _apiClient.DeleteActivityAsync(garminActivityId, auth);
+		try
+		{
+			await _apiClient.DeleteActivityAsync(garminActivityId, auth);
+		}
+		catch (Exception e)
+		{
+			// Garmin may have deleted it even though the reply was lost. Then the merge has to go on, or neither
+			// recording would be in Garmin.
+			if ((await SearchAroundAsync(workoutStart, auth)).Any(a => a.ActivityId == garminActivityId))
+				throw;
+			_logger.Warning(e, "FIT merge: deleting {GarminActivityId} reported an error, but it is gone from Garmin. Continuing. {Message}", garminActivityId, e.Message);
+		}
 
 		Task<(long? ActivityId, string Error)> UploadAndConfirm(byte[] fitBytes, string what) =>
 			UploadAndConfirmAsync(fitBytes, what, workoutStart, preExistingIds, auth);

@@ -124,4 +124,38 @@ public class BackgroundSyncJobTests
 		Volatile.Read(ref syncCalls).Should().Be(1);
 		job.ExecuteTask!.IsFaulted.Should().BeFalse();
 	}
+
+	/// <summary>A sync can succeed while some workouts fail. The notification has to say so.</summary>
+	[Test]
+	public async Task When_SomeWorkoutsFail_Should_NotifyWithTheErrors()
+	{
+		var (mocker, job) = CreateJob();
+		var settings = new Settings();
+		settings.App.EnablePolling = true;
+		settings.App.PollingIntervalSeconds = 3600;
+		settings.Notifications.DiscordWebhookUrl = "https://discord.test/webhook";
+		mocker.GetMock<ISettingsService>().Setup(x => x.GetSettingsAsync()).ReturnsAsync(settings);
+		var webhook = new RecordingHandler();
+		mocker.GetMock<IHttpClientFactory>().Setup(x => x.CreateClient(It.IsAny<string>())).Returns(new HttpClient(webhook));
+		var result = new SyncResult() { SyncSuccess = true };
+		result.Errors.Add(new ServiceError() { Message = "Failed to download workout 1" });
+		mocker.GetMock<ISyncService>().Setup(x => x.SyncAsync(It.IsAny<int>(), It.IsAny<bool>())).ReturnsAsync(result);
+
+		await job.StartAsync(CancellationToken.None);
+		var message = await webhook.Message.Task.WaitAsync(TimeSpan.FromSeconds(5));
+		await job.StopAsync(CancellationToken.None);
+
+		message.Should().Contain("Failed to download workout 1");
+	}
+
+	private class RecordingHandler : HttpMessageHandler
+	{
+		public TaskCompletionSource<string> Message { get; } = new();
+
+		protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+		{
+			Message.TrySetResult(await request.Content!.ReadAsStringAsync(cancellationToken));
+			return new HttpResponseMessage();
+		}
+	}
 }

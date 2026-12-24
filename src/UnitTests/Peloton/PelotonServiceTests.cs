@@ -8,7 +8,10 @@ using Moq.AutoMock;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Peloton;
+using Peloton.Dto;
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace UnitTests.PelotonTests
@@ -71,6 +74,52 @@ namespace UnitTests.PelotonTests
 			Mock.Verify();
 			pelotonApi.Verify(x => x.GetWorkoutByIdAsync(It.IsAny<string>()), Times.Exactly(3));
 			pelotonApi.Verify(x => x.GetWorkoutSamplesByIdAsync(It.IsAny<string>()), Times.Exactly(3));
+		}
+
+		private static (PelotonService Service, Mock<IPelotonApi> Api) BuildDetails(params (string Id, Exception Failure)[] workouts)
+		{
+			var autoMocker = new AutoMocker();
+			var api = autoMocker.GetMock<IPelotonApi>();
+			foreach (var (id, failure) in workouts)
+			{
+				api.Setup(x => x.GetWorkoutByIdAsync(id)).ReturnsAsync(new Workout() { Id = id });
+				var samples = api.Setup(x => x.GetWorkoutSamplesByIdAsync(id));
+				if (failure is null) samples.ReturnsAsync(new WorkoutSamples());
+				else samples.ThrowsAsync(failure);
+			}
+			return (autoMocker.CreateInstance<PelotonService>(), api);
+		}
+
+		private static List<Workout> Requested(params string[] ids) => ids.Select(id => new Workout() { Id = id }).ToList();
+
+		[Test]
+		public async Task GetWorkoutDetailsAsync_SkipsAWorkoutPelotonCannotReturn()
+		{
+			var (service, _) = BuildDetails(("1", null), ("bad", new Exception("HTTP 500")), ("3", null));
+
+			var workouts = await service.GetWorkoutDetailsAsync(Requested("1", "bad", "3"));
+
+			workouts.Select(w => w.Workout.Id).Should().BeEquivalentTo("1", "3");
+		}
+
+		[Test]
+		public async Task GetWorkoutDetailsAsync_WhenEveryWorkoutFails_Throws()
+		{
+			var (service, _) = BuildDetails(("1", new Exception("Peloton down")), ("2", new Exception("Peloton down")));
+
+			var act = () => service.GetWorkoutDetailsAsync(Requested("1", "2"));
+
+			await act.Should().ThrowAsync<Exception>().WithMessage("Peloton down");
+		}
+
+		[Test]
+		public async Task GetWorkoutDetailsAsync_WhenPelotonRefusesTheSignIn_Throws()
+		{
+			var (service, _) = BuildDetails(("1", null), ("2", new PelotonAuthenticationError("bad password")));
+
+			var act = () => service.GetWorkoutDetailsAsync(Requested("1", "2"));
+
+			await act.Should().ThrowAsync<PelotonAuthenticationError>();
 		}
 
 		[Test]
