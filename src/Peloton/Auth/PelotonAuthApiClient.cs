@@ -35,6 +35,7 @@ public class PelotonAuthApiClient : IPelotonAuthApiClient
 	private readonly ISettingsService _settingsService;
 	private readonly object _signInLock = new();
 	private Task<PelotonApiAuthentication> _signIn;
+	private (string Email, string Password, string BearerToken) _signInAccount;
 
 	public PelotonAuthApiClient(ISettingsService settingsService)
 	{
@@ -46,24 +47,17 @@ public class PelotonAuthApiClient : IPelotonAuthApiClient
 		var settings = (await _settingsService.GetSettingsAsync()).Peloton;
 		settings.EnsurePelotonCredentialsAreProvided();
 
-		// If the user hard coded their Bearer token
-		// then use that
-		if (string.IsNullOrWhiteSpace(settings.BearerToken))
-		{
-			// If we have an existing valid auth token
-			// then reuse it
-			var existingAuthentication = _settingsService.GetPelotonApiAuthentication(settings.Email);
-			if (existingAuthentication is object && existingAuthentication.IsValid(settings))
-				return existingAuthentication;
-		}
-
 		// Workouts are downloaded in parallel. Callers that need a sign-in at the same time share one, including
 		// its failure, because Peloton blocks the network after a handful of logins.
+		var account = (settings.Email, settings.Password, settings.BearerToken);
 		Task<PelotonApiAuthentication> signIn;
 		lock (_signInLock)
 		{
-			if (_signIn is null || _signIn.IsCompleted)
+			if (_signIn is null || _signIn.IsCompleted || _signInAccount != account)
+			{
+				_signInAccount = account;
 				_signIn = SignInAsync(settings);
+			}
 			signIn = _signIn;
 		}
 		return await signIn;
@@ -71,26 +65,37 @@ public class PelotonAuthApiClient : IPelotonAuthApiClient
 
 	public Task<PelotonApiAuthentication> ReauthenticateAsync(PelotonApiAuthentication rejected)
 	{
-		// Marked as expired rather than cleared, to keep the refresh token. Another caller may already have replaced it.
+		// Another caller may already have replaced it.
 		var current = _settingsService.GetPelotonApiAuthentication(rejected.Email);
 		if (current is object && current.Token?.AccessToken == rejected.Token?.AccessToken)
-			current.ExpiresAt = DateTime.MinValue;
+		{
+			// Refreshing again won't help if it already led to a refused token, so log in instead.
+			if (current.IsRefreshed)
+				_settingsService.ClearPelotonApiAuthentication(rejected.Email);
+			else
+				current.ExpiresAt = DateTime.MinValue;
+		}
 
 		return Authenticate();
 	}
 
 	private async Task<PelotonApiAuthentication> SignInAsync(PelotonSettings settings)
 	{
+		// If the user hard coded their Bearer token
+		// then use that
 		if (string.IsNullOrWhiteSpace(settings.BearerToken))
 		{
-			// The previous sign-in may have finished just before this one started.
+			// If we have an existing valid auth token
+			// then reuse it
 			var existingAuthentication = _settingsService.GetPelotonApiAuthentication(settings.Email);
-			if (existingAuthentication is object && existingAuthentication.IsValid(settings))
+			var canRefresh = existingAuthentication is object && existingAuthentication.CanRefresh(settings);
+			if (existingAuthentication is object && existingAuthentication.IsValid(settings)
+				&& (!canRefresh || existingAuthentication.RefreshAt > DateTime.UtcNow))
 				return existingAuthentication;
 
 			// If we have a refresh token then
 			// use that
-			if (existingAuthentication is object && existingAuthentication.CanRefresh(settings))
+			if (canRefresh)
 			{
 				var refreshed = await RefreshAsync(settings, existingAuthentication);
 				if (refreshed is object)
@@ -137,6 +142,12 @@ public class PelotonAuthApiClient : IPelotonAuthApiClient
 			_settingsService.ClearPelotonApiAuthentication(settings.Email);
 			return null;
 		}
+		catch (FlurlHttpException e) when (existing.IsValid(settings))
+		{
+			_logger.Warning(e, "Could not refresh the Peloton sign-in. The current one still works, trying again in a few minutes.");
+			existing.RefreshAt = DateTime.UtcNow.AddMinutes(5);
+			return existing;
+		}
 
 		if (string.IsNullOrEmpty(token?.AccessToken))
 			throw new InvalidOperationException("Peloton token refresh response missing access token");
@@ -145,15 +156,7 @@ public class PelotonAuthApiClient : IPelotonAuthApiClient
 		if (string.IsNullOrWhiteSpace(token.RefreshToken))
 			token.RefreshToken = existing.Token.RefreshToken;
 
-		return SaveAuth(settings, token, existing.UserId);
-	}
-
-	/// <summary>When to replace the access token: an hour before it expires, or halfway for short-lived ones.</summary>
-	private static DateTime GetExpiresAt(Token token, PelotonApiSettings settings)
-	{
-		var lifetime = TimeSpan.FromSeconds(token.ExpiresIn > 0 ? token.ExpiresIn : settings.BearerTokenDefaultTtlSeconds);
-		var margin = lifetime / 2 < MaxRefreshMargin ? lifetime / 2 : MaxRefreshMargin;
-		return DateTime.UtcNow + lifetime - margin;
+		return SaveAuth(settings, token, existing.UserId, isRefreshed: true);
 	}
 
 	private async Task<Token> LoginWithOAuthAsync(PelotonSettings settings)
@@ -527,15 +530,22 @@ public class PelotonAuthApiClient : IPelotonAuthApiClient
 		return SaveAuth(settings, bearerToken, await GetUserId(bearerToken.AccessToken, settings.Api));
 	}
 
-	private PelotonApiAuthentication SaveAuth(PelotonSettings settings, Token token, string userId)
+	private PelotonApiAuthentication SaveAuth(PelotonSettings settings, Token token, string userId, bool isRefreshed = false)
 	{
+		var lifetime = TimeSpan.FromSeconds(token.ExpiresIn > 0 ? token.ExpiresIn : settings.Api.BearerTokenDefaultTtlSeconds);
+		// An hour before it expires, or halfway for short-lived ones.
+		var refreshMargin = lifetime / 2 < MaxRefreshMargin ? lifetime / 2 : MaxRefreshMargin;
+		var expiresAt = DateTime.UtcNow + lifetime;
+
 		var auth = new PelotonApiAuthentication()
 		{
 			Email = settings.Email,
 			Password = settings.Password,
 			Token = token,
 			UserId = userId,
-			ExpiresAt = GetExpiresAt(token, settings.Api),
+			ExpiresAt = expiresAt,
+			RefreshAt = expiresAt - refreshMargin,
+			IsRefreshed = isRefreshed,
 		};
 		_settingsService.SetPelotonApiAuthentication(auth);
 		return auth;

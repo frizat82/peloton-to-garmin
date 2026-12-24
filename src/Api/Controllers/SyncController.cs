@@ -2,6 +2,7 @@
 using Api.Service.Validators;
 using Common.Service;
 using Garmin.Auth;
+using Garmin.Dto;
 using Microsoft.AspNetCore.Mvc;
 using Sync;
 using Sync.Database;
@@ -66,7 +67,7 @@ public class SyncController : Controller
 			ConverToFitSuccess = syncResult.ConversionSuccess,
 			UploadToGarminSuccess = syncResult.UploadToGarminSuccess,
 			Errors = syncResult.Errors.Select(e => new Contract.ErrorResponse(e.Message)).ToList(),
-			MergeResults = syncResult.MergeResults.Select(r => new SyncMergeResultItem
+			MergeResults = syncResult.MergeResults.Where(r => r.MergeStatus == MergeStatus.Success).Select(r => new SyncMergeResultItem
 			{
 				PelotonWorkoutId = r.PelotonWorkoutId,
 				PelotonWorkoutTitle = r.PelotonWorkoutTitle,

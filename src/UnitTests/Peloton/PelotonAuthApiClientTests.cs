@@ -83,6 +83,7 @@ namespace UnitTests.PelotonTests
 			UserId = "user1",
 			Token = new Token() { AccessToken = "old-access", RefreshToken = "old-refresh" },
 			ExpiresAt = DateTime.UtcNow + expiresIn,
+			RefreshAt = DateTime.UtcNow + expiresIn - TimeSpan.FromHours(1),
 		};
 
 		/// <summary>Fakes a full password login: the login page, the credentials, the redirect with a code, and the token.</summary>
@@ -100,9 +101,9 @@ namespace UnitTests.PelotonTests
 
 		private static int PasswordLogins(HttpTest http) => http.CallLog.Count(c => c.Request.Url.Path.EndsWith("/usernamepassword/login"));
 
-		[TestCase(172800, 47)]
-		[TestCase(3600, 0.5)]
-		public async Task Authenticate_ReadsTheTokenLifetimeAsSeconds(int expiresIn, double expectedHours)
+		[TestCase(172800, 48, 47)]
+		[TestCase(3600, 1, 0.5)]
+		public async Task Authenticate_ReadsTheTokenLifetimeAsSeconds(int expiresIn, double expiresInHours, double refreshInHours)
 		{
 			using var http = new HttpTest();
 			FakePasswordLogin(http, expiresIn);
@@ -110,7 +111,8 @@ namespace UnitTests.PelotonTests
 
 			var auth = await client.Authenticate();
 
-			auth.ExpiresAt.Should().BeCloseTo(DateTime.UtcNow.AddHours(expectedHours), TimeSpan.FromMinutes(1));
+			auth.ExpiresAt.Should().BeCloseTo(DateTime.UtcNow.AddHours(expiresInHours), TimeSpan.FromMinutes(1));
+			auth.RefreshAt.Should().BeCloseTo(DateTime.UtcNow.AddHours(refreshInHours), TimeSpan.FromMinutes(1));
 		}
 
 		[Test]
@@ -139,6 +141,54 @@ namespace UnitTests.PelotonTests
 
 			settings.GetPelotonApiAuthentication("rider@example.com").Token.RefreshToken.Should().Be("old-refresh");
 			http.CallLog.Should().ContainSingle();
+		}
+
+		[Test]
+		public async Task Authenticate_WhenAnEarlyRefreshFails_KeepsUsingTheCurrentToken()
+		{
+			using var http = new HttpTest();
+			FakeRefresh(http, new { error = "unavailable" }, 503);
+			var (client, _) = BuildClient(SavedSignIn(TimeSpan.FromMinutes(50)));
+
+			(await client.Authenticate()).Token.AccessToken.Should().Be("old-access");
+			(await client.Authenticate()).Token.AccessToken.Should().Be("old-access");
+
+			http.CallLog.Should().ContainSingle();
+		}
+
+		[Test]
+		public async Task Reauthenticate_WhenTheRefreshedTokenIsRefusedToo_LogsIn()
+		{
+			using var http = new HttpTest();
+			FakeRefresh(http, new { access_token = "new-access", expires_in = 172800 });
+			FakePasswordLogin(http);
+			var refused = SavedSignIn(TimeSpan.FromHours(40));
+			var (client, _) = BuildClient(refused);
+
+			var refreshed = await client.ReauthenticateAsync(refused);
+			var auth = await client.ReauthenticateAsync(refreshed);
+
+			auth.Token.AccessToken.Should().Be("login-access");
+			PasswordLogins(http).Should().Be(1);
+		}
+
+		[Test]
+		public async Task Authenticate_WhenTheAccountChangesDuringALogin_DoesNotReuseThatLogin()
+		{
+			var release = new TaskCompletionSource();
+			using var http = new HttpTest();
+			http.ForCallsTo("*/usernamepassword/login").RespondWith(() => new HeldBackContent(release.Task, "{}"), 429);
+			FakePasswordLogin(http);
+			var (client, settings) = BuildClient(null);
+
+			var first = client.Authenticate();
+			(await settings.GetSettingsAsync()).Peloton.Password = "another-password";
+			var second = client.Authenticate();
+			release.SetResult();
+			foreach (var call in new[] { first, second })
+				await call.Invoking(c => c).Should().ThrowAsync<PelotonAuthenticationError>();
+
+			PasswordLogins(http).Should().Be(2);
 		}
 
 		[Test]

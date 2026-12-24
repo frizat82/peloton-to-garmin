@@ -142,8 +142,9 @@ public class GarminEnrichmentResult
 	public string? StatusDetail { get; set; }
 
 	/// <summary>
-	/// Whether the next sync should try again. Not after <see cref="MergeStatus.OriginalRestored"/>: the watch
-	/// activity is safe, and each new try would delete and upload it again.
+	/// Whether the next sync should merge again. Only when Garmin could not be reached and nothing was changed there.
+	/// Once the watch activity has been deleted, another try could delete the restored one again, or put a
+	/// Peloton-only activity in the way of the backup.
 	/// </summary>
-	public bool ShouldRetry => MergeStatus is MergeStatus.NotMerged or MergeStatus.RestoreFailed;
+	public bool ShouldRetry { get; set; }
 }

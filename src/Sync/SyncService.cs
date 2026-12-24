@@ -121,7 +121,7 @@ namespace Sync
 			var unfinishedWorkoutIds = workoutIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
 			unfinishedWorkoutIds.ExceptWith(workouts.Select(w => w?.Workout?.Id).Where(id => id is not null)!);
 			foreach (var id in unfinishedWorkoutIds)
-				response.Errors.Add(new ServiceError() { Message = $"Failed to download workout {id} from Peloton. It will be tried again on the next sync." });
+				response.Errors.Add(new ServiceError() { Message = $"Failed to download workout {id} from Peloton." });
 
 			// Materialize immediately to avoid repeated enumeration of the LINQ chain
 			var filteredWorkouts = workouts.Where(w =>
@@ -233,7 +233,7 @@ namespace Sync
 
 				unfinishedWorkoutIds.UnionWith(mergeResults.Where(r => r.ShouldRetry).SelectMany(r => StackedWorkoutsCalculator.GetConstituentWorkoutIds(r.PelotonWorkoutId)));
 
-				// Failed merges are not uploaded either: the watch activity is usually still in Garmin, so that would
+				// Failed merges are not uploaded either: the matching activity is usually still in Garmin, so that would
 				// leave the workout there twice.
 				if (mergeResults.Any() && _fileHandler.DirExists(settings.App.UploadDirectory))
 				{

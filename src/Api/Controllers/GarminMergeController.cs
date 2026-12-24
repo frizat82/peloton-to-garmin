@@ -194,7 +194,7 @@ public class GarminMergeController : Controller
 				if (mergeResult.MergeStatus == MergeStatus.OriginalRestored)
 					return Ok(new GarminMergePostResponse { Success = false, Message = $"Merge failed — original activity restored. {mergeResult.StatusDetail}" });
 				if (mergeResult.MergeStatus == MergeStatus.NotMerged)
-					return Ok(new GarminMergePostResponse { Success = false, Message = $"Merge failed. It will be tried again on the next sync. {mergeResult.StatusDetail}" });
+					return Ok(new GarminMergePostResponse { Success = false, Message = $"Merge failed. Nothing was changed in Garmin. {mergeResult.StatusDetail}" });
 				if (mergeResult.MergeStatus == MergeStatus.RestoreFailed)
 					return Ok(new GarminMergePostResponse { Success = false, Message = $"Merge failed and restore also failed. {mergeResult.StatusDetail}" });
 				return Ok(new GarminMergePostResponse { Success = true, Message = "Workout merged into existing Garmin activity." });

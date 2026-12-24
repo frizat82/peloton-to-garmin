@@ -577,15 +577,16 @@ namespace UnitTests.Sync
 			synced.Should().Equal("good");
 		}
 
-		[TestCase(MergeStatus.Success, true, 0)]
-		[TestCase(MergeStatus.OriginalRestored, true, 1)]
-		[TestCase(MergeStatus.NotMerged, false, 1)]
-		[TestCase(MergeStatus.RestoreFailed, false, 1)]
-		public async Task SyncAsync_MarksAMergedWorkoutSynced_UnlessItShouldBeRetried(MergeStatus status, bool expectSynced, int expectedErrors)
+		[TestCase(MergeStatus.Success, false, true, 0)]
+		[TestCase(MergeStatus.OriginalRestored, false, true, 1)]
+		[TestCase(MergeStatus.RestoreFailed, false, true, 1)]
+		[TestCase(MergeStatus.NotMerged, false, true, 1)]
+		[TestCase(MergeStatus.NotMerged, true, false, 1)]
+		public async Task SyncAsync_MarksAMergedWorkoutSynced_UnlessItShouldBeRetried(MergeStatus status, bool shouldRetry, bool expectSynced, int expectedErrors)
 		{
 			var (service, mocker, synced) = BuildSync("other", "a,b");
 			mocker.GetMock<IGarminActivityEnrichmentService>().Setup(e => e.EnrichAsync(It.IsAny<IEnumerable<P2GWorkout>>()))
-				.ReturnsAsync(new List<GarminEnrichmentResult> { new() { PelotonWorkoutId = "a,b", HasMatch = true, MergeStatus = status } });
+				.ReturnsAsync(new List<GarminEnrichmentResult> { new() { PelotonWorkoutId = "a,b", HasMatch = true, MergeStatus = status, ShouldRetry = shouldRetry } });
 
 			var response = await service.SyncAsync(new[] { "other", "a", "b" });
 

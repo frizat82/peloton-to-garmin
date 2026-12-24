@@ -10,6 +10,10 @@ namespace Common.Stateful
 		public string UserId { get; set; }
 		public Token Token { get; set; }
 		public DateTime ExpiresAt { get; set; }
+		/// <summary>From when to look for a new access token, while this one still works.</summary>
+		public DateTime RefreshAt { get; set; }
+		/// <summary>The access token came from the refresh token, not from a login.</summary>
+		public bool IsRefreshed { get; set; }
 
 		public bool IsValid(PelotonSettings settings)
 		{
