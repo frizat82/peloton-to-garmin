@@ -40,7 +40,11 @@ else
         </BodyTemplate>
     </HxCard>
 
-    @if (_report.Rows.Count == 0)
+    @if (_report.FailedRows > 0)
+    {
+        <HxAlert Color="ThemeColor.Warning">Peloton didn't return @_report.FailedRows of your classes. Reload the page to try again.</HxAlert>
+    }
+    else if (_report.Rows.Count == 0)
     {
         <p>No recent rowing classes with pace targets and recorded data.</p>
     }
@@ -59,7 +63,7 @@ else
                     <div class="table-responsive">
                         <table class="table table-sm mb-0">
                             <thead>
-                                <tr><th>Effort</th><th>Target</th><th>You</th><th>In range</th><th>Too fast</th><th>Too slow</th></tr>
+                                <tr><th>Effort</th><th>Target</th><th>You</th><th>In range</th><th><span class="d-none d-sm-inline">Too </span>fast</th><th><span class="d-none d-sm-inline">Too </span>slow</th></tr>
                             </thead>
                             <tbody>
                                 @foreach (var effort in row.Efforts)
@@ -69,7 +73,7 @@ else
                                         <td>@effort.Effort</td>
                                         <td>@Target(effort)</td>
                                         <td>@Clock(effort.MedianPaceSeconds)</td>
-                                        <td><strong>@Percent((double)effort.InRangeSeconds / total)</strong> of @Clock(total)</td>
+                                        <td><strong>@Percent((double)effort.InRangeSeconds / total)</strong> <span class="d-none d-sm-inline">of @Clock(total)</span></td>
                                         <td>@Clock(effort.TooFastSeconds)</td>
                                         <td>@Clock(effort.TooSlowSeconds)</td>
                                     </tr>
@@ -119,12 +123,13 @@ else
             var level = _report!.Suggestion!.Level;
             await _apiClient.RowPaceLevelPostAsync(new RowPaceLevelPostRequest { Level = level });
             _toaster.AddInformation($"Your Peloton pace level is now {level}.");
-            await LoadAsync();
+            _report = _report with { PaceLevel = level, Suggestion = null };
+            _report = await _apiClient.RowReportGetAsync();
         }
         catch (Exception e)
         {
             Log.Error(e, "UI - Failed to change the pace level.");
-            _toaster.AddError(e is ApiClientException ? e.Message : "Failed to change the pace level. See logs for details.");
+            _toaster.AddError(e is ApiClientException ? e.Message : "Something went wrong while changing the pace level. See logs for details.");
         }
         finally
         {

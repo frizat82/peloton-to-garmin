@@ -79,6 +79,7 @@ public class RowTargetsController : Controller
 		if (result.IsErrored())
 			return result.GetResultForError();
 
+		_rowTargets.ReloadPlan();
 		return NoContent();
 	}
 }

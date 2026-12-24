@@ -14,6 +14,9 @@ public interface IRowTargetsService
 	/// The plan for the rowing class being taken right now, and roughly how far into it the user is.
 	/// </summary>
 	Task<ServiceResult<RowTargetsGetResponse>> GetLiveTargetsAsync();
+
+	/// <summary>Call after the pace level changed, so a class in progress gets its new paces.</summary>
+	void ReloadPlan();
 }
 
 public class RowTargetsService : IRowTargetsService
@@ -25,7 +28,7 @@ public class RowTargetsService : IRowTargetsService
 	private static readonly TimeSpan FailureInterval = TimeSpan.FromMinutes(1);
 
 	/// <summary>Peloton blocks the whole network when sign-ins keep coming, and retrying keeps the block in place.</summary>
-	private static readonly TimeSpan AuthFailureInterval = TimeSpan.FromMinutes(15);
+	internal static readonly TimeSpan AuthFailureInterval = TimeSpan.FromMinutes(15);
 
 	/// <summary>How long to keep showing a class while Peloton can't be reached.</summary>
 	private static readonly TimeSpan KeepThroughFailure = TimeSpan.FromMinutes(10);
@@ -39,6 +42,7 @@ public class RowTargetsService : IRowTargetsService
 	private readonly TimeProvider _time;
 	private readonly SemaphoreSlim _lock = new(1, 1);
 
+	private volatile bool _planOutdated;
 	private LiveClass? _live;
 	private ServiceError? _error;
 	private DateTimeOffset _loadedAt = DateTimeOffset.MinValue;
@@ -69,6 +73,8 @@ public class RowTargetsService : IRowTargetsService
 			_lock.Release();
 		}
 	}
+
+	public void ReloadPlan() => _planOutdated = true;
 
 	private async Task RefreshAsync()
 	{
@@ -101,13 +107,14 @@ public class RowTargetsService : IRowTargetsService
 		if (workout?.Status != InProgress || _time.GetUtcNow() - StartTime(workout) > AbandonedAfter)
 			return null;
 
-		// The plan doesn't change during a class, so it is only loaded once.
-		if (workout.Id == current?.Workout.Id)
+		// The plan only changes during a class when the user changes their pace level, so it is loaded once.
+		if (workout.Id == current?.Workout.Id && !_planOutdated)
 			return current;
 
 		if (!workout.HasClass() || !workout.IsRowing())
 			return new LiveClass(workout, null, new List<RowTargetSegmentDto>());
 
+		_planOutdated = false;
 		var settingsTask = _pelotonApi.GetUserSettingsAsync();
 		var targetsTask = _pelotonApi.GetClassTargetsAsync(workout.Ride.Id);
 		await Task.WhenAll(settingsTask, targetsTask);

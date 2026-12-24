@@ -13,6 +13,8 @@ public record RowReportGetResponse
 	public RowLevelSuggestion? Suggestion { get; init; }
 	/// <summary>Newest first.</summary>
 	public ICollection<RowReport> Rows { get; init; } = Array.Empty<RowReport>();
+	/// <summary>How many classes are missing because Peloton did not return them.</summary>
+	public int FailedRows { get; init; }
 }
 
 /// <summary>Shares are 0-1: the part of the rowing time spent inside the target pace.</summary>

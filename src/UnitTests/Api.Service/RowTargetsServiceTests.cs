@@ -64,6 +64,19 @@ public class RowTargetsServiceTests
 	}
 
 	[Test]
+	public async Task ChangedPaceLevel_ReachesTheClassInProgress()
+	{
+		var (service, api, clock) = Create(RowClass());
+		await service.GetLiveTargetsAsync();
+		api.Setup(a => a.GetUserSettingsAsync()).ReturnsAsync(new PelotonUserSettings { Pace_Level = "level_1" });
+
+		service.ReloadPlan();
+		clock.Now += TimeSpan.FromSeconds(15);
+
+		(await service.GetLiveTargetsAsync()).Result.PaceLevel.Should().Be(1);
+	}
+
+	[Test]
 	public async Task LongPause_KeepsTheClass()
 	{
 		var (service, _, clock) = Create(RowClass());

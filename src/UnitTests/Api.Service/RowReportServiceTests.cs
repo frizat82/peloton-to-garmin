@@ -46,12 +46,20 @@ public class RowReportServiceTests
 
 	private static IEnumerable<double?> Seconds(int count, double? value) => Enumerable.Repeat(value, count);
 
-	private static (RowReportService Service, Mock<IPelotonApi> Api) Create(int rows, WorkoutSamples samples)
+	private static readonly DateTimeOffset Now = new(2026, 12, 24, 12, 0, 0, TimeSpan.Zero);
+
+	private class Clock : TimeProvider
+	{
+		public DateTimeOffset Time { get; set; } = Now;
+		public override DateTimeOffset GetUtcNow() => Time;
+	}
+
+	private static (RowReportService Service, Mock<IPelotonApi> Api) Create(int rows, WorkoutSamples samples, Clock clock = null)
 	{
 		var api = new Mock<IPelotonApi>();
 		api.Setup(a => a.GetWorkoutsAsync(50, 0)).ReturnsAsync(new PagedPelotonResponse<Workout>
 		{
-			data = Enumerable.Range(1, rows).Select(i => new Workout { Id = $"w{i}", Status = "COMPLETE", Fitness_Discipline = FitnessDiscipline.Caesar, Ride = new Ride { Id = "ride1", Title = "Row" } })
+			data = Enumerable.Range(1, rows).Select(i => new Workout { Id = $"w{i}", End_Time = Now.AddHours(-2).ToUnixTimeSeconds(), Status = "COMPLETE", Fitness_Discipline = FitnessDiscipline.Caesar, Ride = new Ride { Id = "ride1", Title = "Row" } })
 				.Append(new Workout { Id = "ride", Status = "COMPLETE", Fitness_Discipline = FitnessDiscipline.Cycling, Ride = new Ride { Id = "bike" } })
 				.Append(new Workout { Id = "now", Status = "IN_PROGRESS", Fitness_Discipline = FitnessDiscipline.Caesar, Ride = new Ride { Id = "ride1" } })
 				.ToList(),
@@ -59,7 +67,7 @@ public class RowReportServiceTests
 		api.Setup(a => a.GetUserSettingsAsync()).ReturnsAsync(new PelotonUserSettings { Pace_Level = "level_6" });
 		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(ModerateClass());
 		api.Setup(a => a.GetWorkoutSamplesByIdAsync(It.IsAny<string>())).ReturnsAsync(samples);
-		return (new RowReportService(api.Object), api);
+		return (new RowReportService(api.Object, clock ?? new Clock()), api);
 	}
 
 	[Test]
@@ -110,11 +118,58 @@ public class RowReportServiceTests
 		var (service, api) = Create(2, Samples(Seconds(600, 140)));
 		api.Setup(a => a.GetWorkoutSamplesByIdAsync("w1")).ThrowsAsync(new Exception("boom"));
 
-		(await service.GetReportAsync()).Result.Rows.Select(r => r.WorkoutId).Should().Equal("w2");
+		var report = (await service.GetReportAsync()).Result;
+		report.Rows.Select(r => r.WorkoutId).Should().Equal("w2");
+		report.FailedRows.Should().Be(1);
 		await service.GetReportAsync();
 
 		api.Verify(a => a.GetWorkoutSamplesByIdAsync("w2"), Times.Once);
 		api.Verify(a => a.GetWorkoutSamplesByIdAsync("w1"), Times.Exactly(2), "it may work next time");
+	}
+
+	[Test]
+	public async Task EveryClassFailing_IsAnError()
+	{
+		var (service, api) = Create(2, null);
+		api.Setup(a => a.GetWorkoutSamplesByIdAsync(It.IsAny<string>())).ThrowsAsync(new Exception("boom"));
+
+		(await service.GetReportAsync()).Successful.Should().BeFalse();
+	}
+
+	[Test]
+	public async Task ClassThatJustFinished_IsLoadedAgain_UntilItsDataHasSettled()
+	{
+		var clock = new Clock { Time = Now.AddHours(-2).AddMinutes(1) };
+		var (service, api) = Create(1, Samples(Seconds(600, null)), clock);
+		(await service.GetReportAsync()).Result.Rows.Should().BeEmpty();
+
+		api.Setup(a => a.GetWorkoutSamplesByIdAsync("w1")).ReturnsAsync(Samples(Seconds(600, 140)));
+		(await service.GetReportAsync()).Result.Rows.Should().ContainSingle();
+	}
+
+	[Test]
+	public async Task Suggestion_IgnoresLevels_JudgedOnFarLessRowing()
+	{
+		var (service, api) = Create(3, Samples(Seconds(600, 130)));
+		// Level 7 has no pace for most of the class, so only its short Easy section counts.
+		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(new RideTargets
+		{
+			Target_Metrics_Data = new RideTargetMetricsData
+			{
+				Target_Metrics = new[]
+				{
+					new RideTargetSegment { Segment_Type = "caesar", Offsets = new RideTargetOffsets { Start = 60, End = 600 }, Metrics = new[] { new RideTargetMetric { Name = "pace_intensity", Lower = 1, Upper = 1 } } },
+					new RideTargetSegment { Segment_Type = "caesar", Offsets = new RideTargetOffsets { Start = 601, End = 659 }, Metrics = new[] { new RideTargetMetric { Name = "pace_intensity", Lower = 0, Upper = 0 } } },
+				},
+				Pace_Intensities = new[]
+				{
+					new PaceIntensity { Value = 1, Display_Name = "Moderate", Pace_Levels = new[] { new PaceLevel { Slug = "level_6", Fast_Pace = 2.15m, Slow_Pace = 2.24m } } },
+					new PaceIntensity { Value = 0, Display_Name = "Easy", Pace_Levels = new[] { new PaceLevel { Slug = "level_7", Fast_Pace = 2.05m, Slow_Pace = 2.14m } } },
+				},
+			},
+		});
+
+		(await service.GetReportAsync()).Result.Suggestion.Should().BeNull();
 	}
 
 	[Test]
@@ -141,10 +196,17 @@ public class RowReportServiceTests
 	[Test]
 	public async Task FailedSignIn_IsReportedToTheUser()
 	{
-		var (service, api) = Create(0, null);
+		var clock = new Clock();
+		var (service, api) = Create(0, null, clock);
 		api.Setup(a => a.GetWorkoutsAsync(50, 0)).ThrowsAsync(new PelotonAuthenticationError("bad password"));
 
 		var error = (await service.GetReportAsync()).Error;
 		(error.Message, error.IsServerException).Should().Be(("bad password", false));
+
+		await service.GetReportAsync();
+		api.Verify(a => a.GetWorkoutsAsync(50, 0), Times.Once, "reloading the page must not sign in again");
+		clock.Time += TimeSpan.FromMinutes(15);
+		await service.GetReportAsync();
+		api.Verify(a => a.GetWorkoutsAsync(50, 0), Times.Exactly(2));
 	}
 }
