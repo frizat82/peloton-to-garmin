@@ -19,7 +19,7 @@ public static class RowClassPlan
 		if (sections is null || !sections.Any(IsRowing))
 			return new List<RowTargetSegmentDto>();
 
-		return sections.Select(s => BuildSegment(s, data.Pace_Intensities, paceLevel)).ToList();
+		return sections.Select(s => BuildSegment(s, data!.Pace_Intensities, paceLevel)).ToList();
 	}
 
 	private static RowTargetSegmentDto BuildSegment(RideTargetSegment section, ICollection<PaceIntensity>? intensities, string? paceLevel)
