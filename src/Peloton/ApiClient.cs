@@ -19,6 +19,7 @@ namespace Peloton
 		Task<PelotonChallenges> GetJoinedChallengesAsync(int userId);
 		Task<PelotonUserChallengeDetail> GetUserChallengeDetailsAsync(int userId, string challengeId);
 		Task<RideSegments> GetClassSegmentsAsync(string rideId);
+		Task<PelotonUserSettings> GetUserSettingsAsync();
 		/// <summary>
 		/// Browse the Peloton class catalog for a given discipline.
 		/// browse_category is the Peloton discipline slug (e.g. "cycling", "running", "strength").
@@ -200,6 +201,15 @@ namespace Peloton
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
 				.GetJsonAsync<RideSegments>();
+		}
+
+		public async Task<PelotonUserSettings> GetUserSettingsAsync()
+		{
+			var auth = await GetAuthAsync();
+			return await $"{BaseUrl}/user/{auth.UserId}/settings"
+				.WithOAuthBearerToken(auth.Token.AccessToken)
+				.WithCommonHeaders()
+				.GetJsonAsync<PelotonUserSettings>();
 		}
 
 		public async Task<PelotonResponse<Ride>> GetCatalogClassesAsync(string browseCategory, int limit)

@@ -31,6 +31,15 @@ Convert, Backup, and Sync your Peloton workouts to Garmin Connect locally and fo
 1. Synced workouts count towards VO2 Max [1](faq.md) and Training Stress Scores
 1. "Stack" back to back Peloton workouts into a single Activity on Garmin
 
+## 🚣 Live Row Targets
+
+Open **Row Targets** in the P2G web UI on a second device while you take a Peloton rowing class to see the effort, pace range and stroke rate the instructor is asking for, and what comes next.
+
+1. No Bluetooth needed: keep your rower connected to the Peloton app so Peloton records your stats
+1. Paces come from the rowing pace level in your Peloton settings
+1. The position in the class is estimated from its start time, so use the timing buttons if it drifts or you pause
+1. Turn off auto-lock on the second device so its screen stays on
+
 ## 📈 Workout Data
 
 1. Workout Types Supported

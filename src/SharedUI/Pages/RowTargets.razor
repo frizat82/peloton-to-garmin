@@ -1,0 +1,161 @@
+@page "/rowtargets"
+@implements IAsyncDisposable
+@inject IApiClient _apiClient
+@inject IJSRuntime JS
+
+<PageTitle>Row Targets</PageTitle>
+
+<div class="row-targets">
+    @if (_error is not null)
+    {
+        <p class="message">@_error</p>
+        <p class="hint">Trying again in a minute.</p>
+    }
+    else if (_live is null)
+    {
+        <p class="message">Checking Peloton…</p>
+    }
+    else if (_live.Status == RowTargetsStatus.NoClass)
+    {
+        <p class="message">Start a rowing class on Peloton</p>
+        <p class="hint">Your targets show up here a few seconds later. Keep the rower connected to the Peloton app.</p>
+    }
+    else if (_live.Status == RowTargetsStatus.NoRowTargets)
+    {
+        <p class="message">No rowing targets in this class</p>
+        <p class="hint">@_live.ClassTitle</p>
+    }
+    else
+    {
+        var position = Position;
+        var current = _live.SegmentAt(position);
+        var next = _live.NextSegmentAfter(position);
+
+        <div class="effort @EffortClass(current)">@(current is null ? (next is null ? "All done" : "Get ready") : EffortName(current))</div>
+        <div class="pace">@PaceText(current)</div>
+        <div class="details">
+            @if (current?.StrokeRateLower is not null)
+            {
+                <span>@StrokeRateText(current)</span>
+            }
+            @if (current is not null)
+            {
+                <span>@Clock(current.End - position) left</span>
+            }
+        </div>
+        @if (next is not null)
+        {
+            <div class="next">Next in @Clock(next.Start - position): <b>@EffortName(next)</b> @PaceText(next)</div>
+        }
+
+        <div class="controls">
+            <span>Timing off?</span>
+            <button type="button" @onclick="() => NudgeAsync(-10)">−10s</button>
+            <button type="button" @onclick="() => NudgeAsync(-1)">−1s</button>
+            <button type="button" @onclick="() => NudgeAsync(1)">+1s</button>
+            <button type="button" @onclick="() => NudgeAsync(10)">+10s</button>
+            @if (_nudge != 0)
+            {
+                <button type="button" @onclick="() => NudgeAsync(-_nudge)">Reset (@_nudge.ToString("+0;-0")s)</button>
+            }
+        </div>
+        <p class="hint">
+            @_live.ClassTitle · class time @Clock(position) ·
+            @(_live.PaceLevel is null ? "no rowing pace level set in Peloton, so no paces" : $"pace level {_live.PaceLevel}")
+        </p>
+    }
+</div>
+
+@code {
+    private const string NudgeKey = "p2g.rowTargets.nudge";
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+
+    private readonly CancellationTokenSource _stop = new();
+    private RowTargetsGetResponse? _live;
+    private string? _error;
+    private long _receivedAt;
+    private int _nudge;
+
+    /// <summary>Seconds into the class: Peloton's estimate, plus the time since we got it, plus the user's correction.</summary>
+    private double Position => Math.Max(0, _live!.ClassSeconds + Stopwatch.GetElapsedTime(_receivedAt).TotalSeconds + _nudge);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            int.TryParse(await JS.InvokeAsync<string?>("localStorage.getItem", NudgeKey), out _nudge);
+            await Task.WhenAll(PollAsync(), TickAsync());
+        }
+        catch (Exception e) when (e is OperationCanceledException or JSDisconnectedException or ObjectDisposedException)
+        {
+            // The page was closed.
+        }
+    }
+
+    private async Task PollAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                _live = await _apiClient.RowTargetsGetLiveAsync();
+                _receivedAt = Stopwatch.GetTimestamp();
+                _error = null;
+            }
+            catch (Exception e)
+            {
+                Log.Warning(e, "UI - Failed to fetch live row targets.");
+                // Keep counting through a brief outage mid-class instead of blanking the targets.
+                if (_live?.Status != RowTargetsStatus.Active)
+                    _error = e is ApiClientException && !string.IsNullOrEmpty(e.Message) ? e.Message : "Can't reach P2G.";
+            }
+
+            await Task.Delay(PollInterval, _stop.Token);
+        }
+    }
+
+    private async Task TickAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        while (await timer.WaitForNextTickAsync(_stop.Token))
+            StateHasChanged();
+    }
+
+    private async Task NudgeAsync(int seconds)
+    {
+        _nudge += seconds;
+        await JS.InvokeVoidAsync("localStorage.setItem", NudgeKey, _nudge.ToString());
+    }
+
+    private static string EffortName(RowTargetSegmentDto segment) => segment.Effort ?? "Off the rower";
+
+    private static string EffortClass(RowTargetSegmentDto? segment)
+        => segment?.Effort is null ? "" : segment.Effort.Split(' ')[^1].ToLowerInvariant();
+
+    private static string PaceText(RowTargetSegmentDto? segment) => segment switch
+    {
+        { FastPaceSeconds: int fast, SlowPaceSeconds: int slow } => $"{Clock(fast)}–{Clock(slow)}",
+        { FastPaceSeconds: int fast } => $"{Clock(fast)} or slower",
+        _ => "",
+    };
+
+    private static string StrokeRateText(RowTargetSegmentDto segment)
+        => segment.StrokeRateLower == segment.StrokeRateUpper
+            ? $"{segment.StrokeRateLower} spm"
+            : $"{segment.StrokeRateLower}–{segment.StrokeRateUpper} spm";
+
+    private static string Clock(double seconds)
+    {
+        var whole = (int)Math.Ceiling(Math.Max(0, seconds));
+        return $"{whole / 60}:{whole % 60:00}";
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

@@ -1,0 +1,64 @@
+/* Sized to be read from the rower, a couple of metres away. */
+.row-targets {
+    min-height: 80vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    padding: 1rem;
+    border-radius: .5rem;
+    background: #111;
+    color: #fff;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.effort {
+    padding: 0 1.5rem;
+    border-radius: .5rem;
+    background: #555;
+    font-size: clamp(2rem, 9vw, 6rem);
+    font-weight: 700;
+}
+
+.effort.recovery { background: #2f5fb3; }
+.effort.easy { background: #1f7a4a; }
+.effort.moderate { background: #e1bc29; color: #111; }
+.effort.challenging { background: #e07a1f; color: #111; }
+.effort.max { background: #b3202c; }
+
+.pace {
+    font-size: clamp(3rem, 15vw, 11rem);
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+.details {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 2.5rem;
+    font-size: clamp(1.5rem, 6vw, 4rem);
+}
+
+.next, .message { font-size: clamp(1.25rem, 4vw, 2.5rem); }
+.next { color: #ccc; }
+.hint { color: #aaa; margin: 0; }
+
+.controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+}
+
+.controls button {
+    min-width: 3.5rem;
+    min-height: 2.75rem;
+    border: 0;
+    border-radius: .5rem;
+    background: #333;
+    color: #fff;
+}
