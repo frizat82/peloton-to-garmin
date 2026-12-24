@@ -2,7 +2,6 @@
 @import url('../lib/font-awesome/css/all.css');
 @import url('../lib/bootstrap/css/bootstrap.min.css');
 @import url('../lib/bootstrap-icons/font/bootstrap-icons.css');
-@import url('_content/Havit.Blazor.Components.Web.Bootstrap/defaults.css');
 @import url('forms.css');
 
 html, body {
@@ -60,6 +59,25 @@ a.nav-link {
         position: absolute;
         right: 0.75rem;
         top: 0.5rem;
+    }
+
+#components-reconnect-modal {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: .5rem 1rem;
+    background: #ffc107;
+    color: #111;
+    text-align: center;
+    z-index: 1100;
+}
+
+    #components-reconnect-modal.components-reconnect-show,
+    #components-reconnect-modal.components-reconnect-failed,
+    #components-reconnect-modal.components-reconnect-rejected {
+        display: block;
     }
 
 .blazor-error-boundary {

@@ -127,12 +127,14 @@ namespace Api.Controllers
 				return StatusCode(StatusCodes.Status500InternalServerError, new ErrorResponse($"Unexpected error occurred: {e.Message}"));
 			}
 
+			var syncedIds = await _syncedWorkoutsDb.GetSyncedWorkoutIdsAsync() ?? new HashSet<string>();
+
 			return new PelotonWorkoutsGetAllResponse()
 			{
 				SinceDate = request.SinceDate,
 				Items = workoutsToReturn
 						.OrderByDescending(i => i.Created_At)
-						.Select(w => new PelotonWorkout(w))
+						.Select(w => new PelotonWorkout(w) { IsSynced = syncedIds.Contains(w.Id ?? string.Empty) })
 						.ToList()
 			};
 		}

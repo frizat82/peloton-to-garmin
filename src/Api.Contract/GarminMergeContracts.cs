@@ -22,6 +22,8 @@ public record GarminMergeRecordDto
 	public string? PelotonWorkoutId { get; init; }
 	public string? PelotonWorkoutTitle { get; init; }
 	public long GarminActivityId { get; init; }
+	/// <summary>The activity in Garmin that holds the result. Null when unknown.</summary>
+	public long? ResultActivityId { get; init; }
 	public DateTime MergedAt { get; init; }
 	public MergeSourceDto Source { get; init; }
 	public MergeStatusDto Status { get; init; }

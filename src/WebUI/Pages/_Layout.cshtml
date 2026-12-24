@@ -8,6 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="~/" />
+    <link rel="icon" href="_content/SharedUI/favicon.ico" />
     <link rel="stylesheet" href="_content/SharedUI/css/bootstrap/bootstrap.min.css" />
     <link rel="stylesheet" href="_content/SharedUI/lib/bootstrap-icons/font/bootstrap-icons.css" />
     <link rel="stylesheet" href="_content/SharedUI/css/site.css" />
@@ -27,6 +28,15 @@
         <a href="" class="reload">Reload</a>
         <a class="dismiss">🗙</a>
     </div>
+
+    @* Blazor shows this, by its id, instead of its own popup, which would cover the live row targets. *@
+    <div id="components-reconnect-modal">Connection lost. Reconnecting… <a href="">Reload</a></div>
+    <script>
+        // P2G restarted, so the old page can't be resumed.
+        new MutationObserver(([change]) => {
+            if (change.target.classList.contains('components-reconnect-rejected')) location.reload();
+        }).observe(document.getElementById('components-reconnect-modal'), { attributeFilter: ['class'] });
+    </script>
 
     <script src="_framework/blazor.server.js"></script>
     <script src="_content/SharedUI/lib/font-awesome/js/all.js"></script>

@@ -37,7 +37,7 @@ public class VersionInformationService : IVersionInformationService
 				var key = $"LatestReleaseInformation";
 				return _cache.GetOrCreateAsync(key, (cacheEntry) =>
 				{
-					cacheEntry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5);
+					cacheEntry.AbsoluteExpirationRelativeToNow = TimeSpan.FromDays(1);
 
 					return _gitHubService.GetLatestReleaseInformationAsync("frizat82", "peloton-to-garmin", Constants.AppVersion);
 				});

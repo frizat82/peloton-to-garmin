@@ -17,9 +17,17 @@
 					</HxPopover>
 				</HeaderTemplate>
 				<BodyTemplate>
-					<HxFormState Enabled="@appSettings.EnablePolling">
-						<HxInputNumber Label="Check for new workouts every X (seconds)" TValue="int" @bind-Value="appSettings.PollingIntervalSeconds" />
-					</HxFormState>
+					<label class="form-label" for="pollingInterval">Check for new workouts</label>
+					<InputSelect id="pollingInterval" class="form-select" disabled="@(!appSettings.EnablePolling)" @bind-Value="appSettings.PollingIntervalSeconds">
+						@foreach (var hours in SyncEveryHours)
+						{
+							<option value="@(hours * 3600)">@(hours == 24 ? "Once a day" : $"Every {hours} hours")</option>
+						}
+						@if (!SyncEveryHours.Contains(_savedInterval / 3600.0))
+						{
+							<option value="@_savedInterval">Every @TimeSpan.FromSeconds(_savedInterval).ToString("g") (current)</option>
+						}
+					</InputSelect>
 				</BodyTemplate>
 			</HxCard>
 		</div>
@@ -33,7 +41,11 @@
 </EditForm>
 
 @code {
+	/// <summary>Hourly or more often may get the user's account flagged by Peloton, so that is not offered.</summary>
+	private static readonly double[] SyncEveryHours = { 24, 12, 6, 3 };
+
 	private App appSettings;
+	private int _savedInterval;
 	private SettingsGarminGetResponse garminSettings;
 	private string configDocumentation;
 	private GarminMfaModal? _garminMfaModal;
@@ -42,6 +54,7 @@
 	{
 		var settings = new SettingsGetResponse();
 		appSettings = settings.App;
+		_savedInterval = appSettings.PollingIntervalSeconds;
 		garminSettings = settings.Garmin;
 
 		configDocumentation = string.Empty;
@@ -59,6 +72,7 @@
 		var settings = await _apiClient.SettingsGetAsync();
 
 		appSettings = settings.App;
+		_savedInterval = appSettings.PollingIntervalSeconds;
 
 		var systemInfo = await _apiClient.SystemInfoGetAsync(new SystemInfoGetRequest() { CheckForUpdate = settings.App.CheckForUpdates });
 		configDocumentation = systemInfo.Documentation + "/configuration/app";
@@ -99,5 +113,5 @@
 		}
 	}
 
-	private string AutomaticSyncingDocumentation => $"P2G can periodically and automatically sync workouts.  By enabling this setting, P2G will check for workouts every X seconds and sync them.  The number of workouts that P2G will fetch per sync can be configured on the <b>Peloton Settings</b> tab.<br /><br /><b>WARNING:</b> Setting this to a frequency of hourly or less may get you flagged by Peloton as a bad actor and they may reset your password. The default is set to Daily.<br /><br /><a href='{configDocumentation}'>Documentation</a><br ?><small>(click the <b>?</b> to pin this window)</small>";
+	private string AutomaticSyncingDocumentation => $"P2G can periodically and automatically sync workouts.  By enabling this setting, P2G will check for workouts at the chosen interval and sync them.  The number of workouts that P2G will fetch per sync can be configured on the <b>Peloton Settings</b> tab.<br /><br /><b>WARNING:</b> Checking every hour or more often may get you flagged by Peloton as a bad actor and they may reset your password. The default is set to Daily.<br /><br /><a href='{configDocumentation}'>Documentation</a><br ?><small>(click the <b>?</b> to pin this window)</small>";
 }

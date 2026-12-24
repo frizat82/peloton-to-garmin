@@ -182,6 +182,7 @@ namespace UnitTests.Garmin
 			mocker.GetMock<IGarminMergeDb>().Verify(db => db.SaveAsync(It.Is<GarminMergeRecord>(r =>
 				r.PelotonWorkoutId == "workout1" &&
 				r.GarminActivityId == 99 &&
+				r.ResultActivityId == 99 &&
 				r.Source == MergeSource.Auto)), Times.Once);
 		}
 
@@ -311,6 +312,8 @@ namespace UnitTests.Garmin
 			var result = (await service.EnrichAsync(new[] { BuildWorkout("w1") })).Single();
 
 			result.MergeStatus.Should().Be(MergeStatus.Success);
+			result.GarminActivityId.Should().Be(NewActivityId);
+			mocker.GetMock<IGarminMergeDb>().Verify(db => db.SaveAsync(It.Is<GarminMergeRecord>(r => r.GarminActivityId == WatchActivityId && r.ResultActivityId == NewActivityId)), Times.Once);
 			uploads.Should().HaveCount(1);
 			mocker.GetMock<IGarminApiClient>().Verify(c => c.UpdateActivityAsync(NewActivityId, It.IsAny<GarminActivityUpdateRequest>(), It.IsAny<GarminApiAuthentication>()), Times.Once);
 		}

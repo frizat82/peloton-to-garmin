@@ -251,6 +251,19 @@ namespace UnitTests.Api.Controllers
 		}
 
 		[Test]
+		public async Task GetAllAsync_MarksWorkoutsThatAreAlreadySynced()
+		{
+			var autoMocker = new AutoMocker();
+			var controller = autoMocker.CreateInstance<PelotonWorkoutsController>();
+			autoMocker.GetMock<IPelotonService>().SetReturnsDefault(Task.FromResult(new List<Workout>() { new() { Id = "1" }, new() { Id = "2" } }.AsServiceResult()));
+			autoMocker.GetMock<ISyncedWorkoutsDb>().Setup(d => d.GetSyncedWorkoutIdsAsync()).ReturnsAsync(new HashSet<string>() { "2" });
+
+			var response = (await controller.GetAsync(new PelotonWorkoutsGetAllRequest() { SinceDate = DateTime.UtcNow.AddDays(-1) })).Value;
+
+			response.Items.Should().ContainSingle(i => i.IsSynced).Which.Id.Should().Be("2");
+		}
+
+		[Test]
 		public async Task GetAllAsync_Honors_WorkoutStatusFilter_Flag([Values] WorkoutStatus filter)
 		{
 			// setup

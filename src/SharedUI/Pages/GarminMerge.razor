@@ -55,12 +55,23 @@
         }
         else
         {
-            <HxGrid TItem="GarminMergeRecordDto" DataProvider="MergeRecordsDataProviderAsync" Responsive="true" PageSize="50">
+            <HxGrid TItem="GarminMergeRecordDto" @ref="_historyGrid" DataProvider="MergeRecordsDataProviderAsync" Responsive="true" PageSize="0">
                 <Columns>
-                    <HxGridColumn TItem="GarminMergeRecordDto" HeaderText="Merged At" ItemTextSelector="@(item => item.MergedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"))" />
+                    <HxGridColumn TItem="GarminMergeRecordDto" HeaderCssClass="d-none d-md-table-cell" ItemCssClass="d-none d-md-table-cell" HeaderText="Merged At" ItemTextSelector="@(item => item.MergedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"))" />
                     <HxGridColumn TItem="GarminMergeRecordDto" HeaderText="Peloton Workout" ItemTextSelector="@(item => item.PelotonWorkoutTitle)" />
-                    <HxGridColumn TItem="GarminMergeRecordDto" HeaderText="Garmin Activity ID" ItemTextSelector="@(item => item.GarminActivityId.ToString())" />
-                    <HxGridColumn TItem="GarminMergeRecordDto" HeaderText="Source">
+                    <HxGridColumn TItem="GarminMergeRecordDto" HeaderText="In Garmin">
+                        <ItemTemplate>
+                            @if (context.ResultActivityId is { } id)
+                            {
+                                <a href="@($"https://connect.garmin.com/modern/activity/{id}")" target="_blank" rel="noopener">Open</a>
+                            }
+                            else
+                            {
+                                <span class="text-muted" title="P2G has no link for this merge">—</span>
+                            }
+                        </ItemTemplate>
+                    </HxGridColumn>
+                    <HxGridColumn TItem="GarminMergeRecordDto" HeaderCssClass="d-none d-md-table-cell" ItemCssClass="d-none d-md-table-cell" HeaderText="Source">
                         <ItemTemplate>
                             @if (context.Source == MergeSourceDto.Auto)
                             {
@@ -93,6 +104,10 @@
                     <p class="text-muted">No merge records yet. Enable <b>Merge with Garmin device activities</b> in Settings and run a sync.</p>
                 </EmptyDataTemplate>
             </HxGrid>
+            @if (_records?.Count > _historyShown)
+            {
+                <HxButton Color="ThemeColor.Secondary" Outline="true" OnClick="ShowMoreHistoryAsync">Show more</HxButton>
+            }
         }
     </BodyTemplate>
 </HxCard>
@@ -110,20 +125,20 @@
                     <thead>
                         <tr>
                             <th>File</th>
-                            <th>Date</th>
-                            <th>Size</th>
+                            <th class="d-none d-md-table-cell">Date</th>
+                            <th class="d-none d-md-table-cell">Size</th>
                             <th></th>
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach (var backup in _fitBackups)
+                        @foreach (var backup in _fitBackups.Take(_backupsShown))
                         {
                             <tr>
                                 <td class="small text-break">@backup.FileName</td>
-                                <td class="small text-nowrap">@backup.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
-                                <td class="small text-nowrap">@($"{backup.SizeBytes / 1024.0:F1} KB")</td>
-                                <td class="text-nowrap">
-                                    <HxButton Size="ButtonSize.Small" Color="ThemeColor.Secondary" CssClass="me-1"
+                                <td class="small text-nowrap d-none d-md-table-cell">@backup.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                                <td class="small text-nowrap d-none d-md-table-cell">@($"{backup.SizeBytes / 1024.0:F1} KB")</td>
+                                <td class="text-md-nowrap">
+                                    <HxButton Size="ButtonSize.Small" Color="ThemeColor.Secondary" CssClass="me-1 mb-1"
                                               OnClick="@(() => DownloadBackupAsync(backup.FileName))"
                                               Enabled="@(!_downloadingBackups.Contains(backup.FileName))">
                                         @if (_downloadingBackups.Contains(backup.FileName))
@@ -147,6 +162,10 @@
                     </tbody>
                 </table>
             </div>
+            @if (_fitBackups.Count > _backupsShown)
+            {
+                <HxButton Color="ThemeColor.Secondary" Outline="true" CssClass="mt-2" OnClick="@(() => _backupsShown += PageSize)">Show more</HxButton>
+            }
         </BodyTemplate>
     </HxCard>
 }
@@ -154,6 +173,10 @@
 @code {
     private ICollection<GarminMergeRecordDto>? _records;
     private ICollection<FitBackupItem>? _fitBackups;
+    private HxGrid<GarminMergeRecordDto>? _historyGrid;
+    private const int PageSize = 10;
+    private int _historyShown = PageSize;
+    private int _backupsShown = PageSize;
     private string _manualWorkoutId = string.Empty;
     private bool _loading = false;
     private HashSet<string> _uploadingBackups = new();
@@ -185,11 +208,14 @@
 
     private Task<GridDataProviderResult<GarminMergeRecordDto>> MergeRecordsDataProviderAsync(GridDataProviderRequest<GarminMergeRecordDto> request)
     {
-        return Task.FromResult(new GridDataProviderResult<GarminMergeRecordDto>
-        {
-            Data = _records ?? Array.Empty<GarminMergeRecordDto>(),
-            TotalCount = _records?.Count ?? 0,
-        });
+        var shown = (_records ?? Array.Empty<GarminMergeRecordDto>()).Take(_historyShown).ToList();
+        return Task.FromResult(new GridDataProviderResult<GarminMergeRecordDto> { Data = shown, TotalCount = shown.Count });
+    }
+
+    private async Task ShowMoreHistoryAsync()
+    {
+        _historyShown += PageSize;
+        await _historyGrid!.RefreshDataAsync();
     }
 
     private async Task LoadMergeHistoryAsync()

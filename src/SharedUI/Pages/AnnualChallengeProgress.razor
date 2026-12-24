@@ -15,10 +15,15 @@
     {
         <HxCard style="border: 0px;">
             <BodyTemplate>
-                <HxProgress Height="50">
-                    <img src="@tier.BadgeUrl" height="50" width="50">
-                    <HxProgressBar Value="@tier.PercentComplete" Label="@GetProgressLabel(annualProgress.EarnedMinutes, tier.RequiredMinutes)" Color="@GetThemeColor(tier.IsOnTrackToEarndByEndOfYear)" />
-                </HxProgress>
+                <div class="d-flex align-items-center gap-2">
+                    <img src="@tier.BadgeUrl" alt="" height="50" width="50">
+                    <div class="flex-grow-1">
+                        <HxProgress Height="24">
+                            <HxProgressBar Value="@tier.PercentComplete" Color="@GetThemeColor(tier)" />
+                        </HxProgress>
+                        <small>@GetProgressLabel(annualProgress.EarnedMinutes, tier.RequiredMinutes)</small>
+                    </div>
+                </div>
 
                 @if (!tier.HasEarned)
                 {
@@ -94,15 +99,15 @@
         }
     }
 
-    public ThemeColor GetThemeColor(bool isOnTrack)
+    public ThemeColor GetThemeColor(Tier tier)
     {
-        if (isOnTrack) return ThemeColor.Success;
-        return ThemeColor.Danger;
+        if (tier.HasEarned) return ThemeColor.Success;
+        return tier.IsOnTrackToEarndByEndOfYear ? ThemeColor.Primary : ThemeColor.Warning;
     }
 
     public string GetProgressLabel(double earnedMinutes, double requiredMinutes)
     {
         if (earnedMinutes >= requiredMinutes) return "Complete!";
-        return $"{earnedMinutes} / {requiredMinutes}";
+        return $"{earnedMinutes:N0} of {requiredMinutes:N0} minutes";
     }
 }

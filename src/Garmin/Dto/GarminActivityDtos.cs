@@ -110,7 +110,10 @@ public class GarminMergeRecord
 {
 	public string PelotonWorkoutId { get; set; }
 	public string PelotonWorkoutTitle { get; set; }
+	/// <summary>The watch activity that was matched. Merging the recordings replaces it, so it may no longer exist.</summary>
 	public long GarminActivityId { get; set; }
+	/// <summary>The activity that holds the result. Null when there is none, and for merges from before this was recorded.</summary>
+	public long? ResultActivityId { get; set; }
 	public DateTime MergedAt { get; set; }
 	public MergeSource Source { get; set; }
 	public MergeStatus Status { get; set; } = MergeStatus.Success;
