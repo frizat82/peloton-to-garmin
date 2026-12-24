@@ -23,6 +23,10 @@ namespace Common.Dto
 
 	public static class Extensions
 	{
+		/// <summary>False for workouts without a class, e.g. Just Row, which Peloton gives an all-zero class id.</summary>
+		public static bool HasClass(this Workout workout)
+			=> !string.IsNullOrWhiteSpace(workout?.Ride?.Id) && workout.Ride.Id != "00000000000000000000000000000000";
+
 		public static WorkoutType GetWorkoutType(this Workout workout)
 		{
 			return workout.Fitness_Discipline switch

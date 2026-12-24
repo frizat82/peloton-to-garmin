@@ -57,6 +57,10 @@ public static class ApiStartupServices
 		services.AddSingleton<IPelotonAnnualChallengeService, PelotonAnnualChallengeService>();
 		services.AddSingleton<IAnnualChallengeService, AnnualChallengeService>();
 
+		// ROW TARGETS
+		services.AddSingleton(TimeProvider.System);
+		services.AddSingleton<IRowTargetsService, RowTargetsService>();
+
 		// RELEASE CHECKS
 		services.AddGitHubReleaseChecker();
 

@@ -30,6 +30,8 @@ public interface IApiClient
 
 	Task<TrainingStateGetResponse> TrainingGetAsync();
 
+	Task<RowTargetsGetResponse> RowTargetsGetLiveAsync();
+
 	Task<GarminMergeGetResponse> GarminMergeGetAsync();
 	Task<GarminMergePostResponse> GarminMergePostAsync(GarminMergePostRequest request);
 	Task<GarminMergePreviewResponse> GarminMergePreviewAsync(GarminMergePreviewRequest request);
