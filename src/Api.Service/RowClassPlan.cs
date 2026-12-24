@@ -1,27 +1,7 @@
+using Api.Contract;
 using Common.Dto.Peloton;
-using System;
-using System.Collections.Generic;
-using System.Linq;
 
-namespace Peloton;
-
-/// <summary>
-/// One section of a rowing class. Times are seconds on the class timeline, paces are seconds per 500m.
-/// Targets are null when Peloton gives none.
-/// </summary>
-public record RowPlanSegment
-{
-	public int Start { get; init; }
-	/// <summary>Exclusive.</summary>
-	public int End { get; init; }
-	public bool OnRower { get; init; }
-	public string Effort { get; init; }
-	public int? FastPaceSeconds { get; init; }
-	/// <summary>Null when any slower pace is fine (Recovery).</summary>
-	public int? SlowPaceSeconds { get; init; }
-	public int? StrokeRateLower { get; init; }
-	public int? StrokeRateUpper { get; init; }
-}
+namespace Api.Service;
 
 public static class RowClassPlan
 {
@@ -33,18 +13,18 @@ public static class RowClassPlan
 	/// <summary>
 	/// Resolves a class plan to paces at the given level. Empty when the class has no rowing targets.
 	/// </summary>
-	public static IReadOnlyList<RowPlanSegment> Build(RideTargetMetricsData data, string paceLevel)
+	public static List<RowTargetSegmentDto> Build(RideTargetMetricsData? data, string? paceLevel)
 	{
-		var sections = data?.Target_Metrics?.Where(s => s?.Offsets is not null).OrderBy(s => s.Offsets.Start).ToList();
+		var sections = data?.Target_Metrics?.Where(s => s.Offsets is not null).OrderBy(s => s.Offsets.Start).ToList();
 		if (sections is null || !sections.Any(IsRowing))
-			return Array.Empty<RowPlanSegment>();
+			return new List<RowTargetSegmentDto>();
 
 		return sections.Select(s => BuildSegment(s, data.Pace_Intensities, paceLevel)).ToList();
 	}
 
-	private static RowPlanSegment BuildSegment(RideTargetSegment section, ICollection<PaceIntensity> intensities, string paceLevel)
+	private static RowTargetSegmentDto BuildSegment(RideTargetSegment section, ICollection<PaceIntensity>? intensities, string? paceLevel)
 	{
-		var segment = new RowPlanSegment { Start = section.Offsets.Start, End = section.Offsets.End + 1 };
+		var segment = new RowTargetSegmentDto { Start = section.Offsets.Start, End = section.Offsets.End + 1 };
 		if (!IsRowing(section))
 			return segment;
 
@@ -70,10 +50,10 @@ public static class RowClassPlan
 
 	private static bool IsRowing(RideTargetSegment section) => section.Segment_Type == RowSegmentType;
 
-	private static PaceIntensity FindIntensity(ICollection<PaceIntensity> intensities, double? value)
+	private static PaceIntensity? FindIntensity(ICollection<PaceIntensity>? intensities, double? value)
 		=> value is null ? null : intensities?.FirstOrDefault(i => i.Value == (int)value);
 
-	private static PaceLevel FindLevel(PaceIntensity intensity, string paceLevel)
+	private static PaceLevel? FindLevel(PaceIntensity? intensity, string? paceLevel)
 		=> intensity?.Pace_Levels?.FirstOrDefault(l => l.Slug == paceLevel);
 
 	private static int? ToSeconds(decimal? pace)

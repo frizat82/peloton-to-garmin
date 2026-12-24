@@ -8,7 +8,6 @@ using Peloton;
 using Peloton.Dto;
 using System;
 using System.Threading.Tasks;
-using UnitTests.PelotonTests;
 
 namespace UnitTests.Api.Service;
 
@@ -105,7 +104,7 @@ public class RowTargetsServiceTests
 	{
 		var (service, api, clock) = Create(RowClass());
 
-		for (var i = 0; i < 10; i++)
+		for (var i = 0; i < 20; i++)
 		{
 			await service.GetLiveTargetsAsync();
 			await service.GetLiveTargetsAsync();
@@ -146,6 +145,17 @@ public class RowTargetsServiceTests
 		clock.Now += TimeSpan.FromMinutes(1);
 		await service.GetLiveTargetsAsync();
 		api.Verify(a => a.GetWorkoutsAsync(1, 0), Times.Exactly(2));
+	}
+
+	[Test]
+	public async Task MissingCredentials_SayWhatToFix()
+	{
+		var (service, api, _) = Create(RowClass());
+		api.Setup(a => a.GetWorkoutsAsync(1, 0)).ThrowsAsync(new ArgumentException("Peloton Email must be set."));
+
+		var error = (await service.GetLiveTargetsAsync()).Error;
+		error.Message.Should().Be("Peloton Email must be set.");
+		error.IsServerException.Should().BeFalse();
 	}
 
 	[Test]

@@ -291,8 +291,7 @@ namespace Peloton
 			};
 
 			var classId = p2gWorkoutData?.Workout?.Ride?.Id;
-			if (!string.IsNullOrWhiteSpace(classId)
-				&& classId != "00000000000000000000000000000000")
+			if (workout.HasClass())
 			{
 				try
 				{

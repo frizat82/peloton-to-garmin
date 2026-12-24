@@ -1,5 +1,5 @@
 @page "/rowtargets"
-@implements IAsyncDisposable
+@implements IDisposable
 @inject IApiClient _apiClient
 @inject IJSRuntime JS
 
@@ -127,6 +127,7 @@
                 _failure = e is ApiClientException && !string.IsNullOrEmpty(e.Message) ? e.Message : "Can't reach P2G.";
             }
 
+            StateHasChanged();
             await Task.Delay(PollInterval, _stop.Token);
         }
     }
@@ -135,7 +136,8 @@
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
         while (await timer.WaitForNextTickAsync(_stop.Token))
-            StateHasChanged();
+            if (_live?.Status == RowTargetsStatus.Active)
+                StateHasChanged();
     }
 
     private async Task NudgeAsync(int seconds)
@@ -188,10 +190,9 @@
         return $"{whole / 60}:{whole % 60:00}";
     }
 
-    public ValueTask DisposeAsync()
+    public void Dispose()
     {
         _stop.Cancel();
         _stop.Dispose();
-        return ValueTask.CompletedTask;
     }
 }

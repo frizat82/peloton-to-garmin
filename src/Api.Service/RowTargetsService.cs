@@ -20,12 +20,8 @@ public class RowTargetsService : IRowTargetsService
 {
 	private const string InProgress = "IN_PROGRESS";
 
-	/// <summary>Peloton's id for the "class" of a workout without one, e.g. Just Row.</summary>
-	private const string NoClassId = "00000000000000000000000000000000";
-
 	// Every open page polls, so these limit how often Peloton is asked however many there are.
-	private static readonly TimeSpan InClassInterval = TimeSpan.FromSeconds(5);
-	private static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(15);
+	private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
 	private static readonly TimeSpan FailureInterval = TimeSpan.FromMinutes(1);
 
 	/// <summary>Peloton blocks the whole network when sign-ins keep coming, and retrying keeps the block in place.</summary>
@@ -62,7 +58,7 @@ public class RowTargetsService : IRowTargetsService
 			if (_time.GetUtcNow() >= _refreshAt)
 				await RefreshAsync();
 
-			// The plan doesn't change during a class, so a class already loaded survives a brief failure.
+			// A class already loaded survives a brief failure.
 			if (_error is not null && (_live is null || _time.GetUtcNow() - _loadedAt > KeepThroughFailure))
 				return new ServiceResult<RowTargetsGetResponse> { Successful = false, Error = _error };
 
@@ -81,7 +77,7 @@ public class RowTargetsService : IRowTargetsService
 			_live = await LoadAsync(_live);
 			_error = null;
 			_loadedAt = _time.GetUtcNow();
-			_refreshAt = _loadedAt + (_live is null ? IdleInterval : InClassInterval);
+			_refreshAt = _loadedAt + PollInterval;
 		}
 		catch (Exception e)
 		{
@@ -90,7 +86,9 @@ public class RowTargetsService : IRowTargetsService
 			_error = new ServiceError
 			{
 				Exception = e,
-				Message = signInFailed ? e.Message : "Failed to look up your current class on Peloton. See logs for more details.",
+				// Peloton throws ArgumentException when no email or password is configured.
+				IsServerException = !(signInFailed || e is ArgumentException),
+				Message = signInFailed || e is ArgumentException ? e.Message : "Failed to look up your current class on Peloton. See logs for more details.",
 			};
 			_refreshAt = _time.GetUtcNow() + (signInFailed ? AuthFailureInterval : FailureInterval);
 		}
@@ -107,12 +105,16 @@ public class RowTargetsService : IRowTargetsService
 		if (workout.Id == current?.Workout.Id)
 			return current;
 
-		if (string.IsNullOrWhiteSpace(workout.Ride?.Id) || workout.Ride.Id == NoClassId || !IsRowing(workout.Fitness_Discipline))
-			return new LiveClass(workout, null, Array.Empty<RowPlanSegment>());
+		if (!workout.HasClass() || !IsRowing(workout.Fitness_Discipline))
+			return new LiveClass(workout, null, new List<RowTargetSegmentDto>());
 
-		var settings = await _pelotonApi.GetUserSettingsAsync();
-		var ride = await _pelotonApi.GetClassTargetsAsync(workout.Ride.Id);
-		return new LiveClass(workout, settings?.Pace_Level, RowClassPlan.Build(ride?.Target_Metrics_Data, settings?.Pace_Level));
+		var settingsTask = _pelotonApi.GetUserSettingsAsync();
+		var targetsTask = _pelotonApi.GetClassTargetsAsync(workout.Ride.Id);
+		await Task.WhenAll(settingsTask, targetsTask);
+
+		var paceLevel = (await settingsTask)?.Pace_Level;
+		var plan = RowClassPlan.Build((await targetsTask)?.Target_Metrics_Data, paceLevel);
+		return new LiveClass(workout, int.TryParse(paceLevel?.Replace("level_", ""), out var level) ? level : null, plan);
 	}
 
 	private RowTargetsGetResponse Map(LiveClass? live)
@@ -136,19 +138,9 @@ public class RowTargetsService : IRowTargetsService
 		return response with
 		{
 			Status = RowTargetsStatus.Active,
-			PaceLevel = int.TryParse(live.PaceLevel?.Replace("level_", ""), out var level) ? level : null,
+			PaceLevel = live.PaceLevel,
 			ClassSeconds = classSeconds,
-			Segments = live.Plan.Select(s => new RowTargetSegmentDto
-			{
-				Start = s.Start,
-				End = s.End,
-				OnRower = s.OnRower,
-				Effort = s.Effort,
-				FastPaceSeconds = s.FastPaceSeconds,
-				SlowPaceSeconds = s.SlowPaceSeconds,
-				StrokeRateLower = s.StrokeRateLower,
-				StrokeRateUpper = s.StrokeRateUpper,
-			}).ToList(),
+			Segments = live.Plan,
 		};
 	}
 
@@ -157,5 +149,5 @@ public class RowTargetsService : IRowTargetsService
 	private static bool IsRowing(FitnessDiscipline discipline)
 		=> discipline is FitnessDiscipline.Caesar or FitnessDiscipline.Caesar_Bootcamp;
 
-	private record LiveClass(Workout Workout, string? PaceLevel, IReadOnlyList<RowPlanSegment> Plan);
+	private record LiveClass(Workout Workout, int? PaceLevel, List<RowTargetSegmentDto> Plan);
 }

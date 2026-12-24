@@ -1,11 +1,12 @@
+using Api.Contract;
+using Api.Service;
 using Common.Dto.Peloton;
 using FluentAssertions;
 using NUnit.Framework;
-using Peloton;
 using System.Linq;
 using System.Text.Json;
 
-namespace UnitTests.PelotonTests;
+namespace UnitTests.Api.Service;
 
 public class RowClassPlanTests
 {
@@ -39,10 +40,10 @@ public class RowClassPlanTests
 		var plan = RowClassPlan.Build(Ride.Target_Metrics_Data, "level_6");
 
 		plan.Should().Equal(
-			new RowPlanSegment { Start = 60, End = 120, OnRower = true, Effort = "Recovery", FastPaceSeconds = 170, SlowPaceSeconds = null, StrokeRateLower = 18, StrokeRateUpper = 22 },
-			new RowPlanSegment { Start = 120, End = 180 },
-			new RowPlanSegment { Start = 180, End = 240, OnRower = true, Effort = "Moderate", FastPaceSeconds = 135, SlowPaceSeconds = 144, StrokeRateLower = 24, StrokeRateUpper = 26 },
-			new RowPlanSegment { Start = 240, End = 300, OnRower = true, Effort = "Easy to Moderate", FastPaceSeconds = 135, SlowPaceSeconds = 170, StrokeRateLower = 26, StrokeRateUpper = 28 });
+			new RowTargetSegmentDto { Start = 60, End = 120, OnRower = true, Effort = "Recovery", FastPaceSeconds = 170, SlowPaceSeconds = null, StrokeRateLower = 18, StrokeRateUpper = 22 },
+			new RowTargetSegmentDto { Start = 120, End = 180 },
+			new RowTargetSegmentDto { Start = 180, End = 240, OnRower = true, Effort = "Moderate", FastPaceSeconds = 135, SlowPaceSeconds = 144, StrokeRateLower = 24, StrokeRateUpper = 26 },
+			new RowTargetSegmentDto { Start = 240, End = 300, OnRower = true, Effort = "Easy to Moderate", FastPaceSeconds = 135, SlowPaceSeconds = 170, StrokeRateLower = 26, StrokeRateUpper = 28 });
 	}
 
 	[Test]

@@ -34,7 +34,10 @@ public record RowTargetsGetResponse
 		=> Segments.FirstOrDefault(s => s.Start > classSeconds);
 }
 
-/// <summary>Times are seconds on the class timeline (End exclusive), paces are seconds per 500m.</summary>
+/// <summary>
+/// One section of a class. Times are seconds on the class timeline (End exclusive), paces are seconds per 500m.
+/// Targets are null when Peloton gives none.
+/// </summary>
 public record RowTargetSegmentDto
 {
 	public int Start { get; init; }
