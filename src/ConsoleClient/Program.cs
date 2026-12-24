@@ -103,6 +103,7 @@ static IHostBuilder CreateHostBuilder(string[] args)
 
 			// SYNC
 			services.AddSingleton<ISyncStatusDb, SyncStatusDb>();
+			services.AddSingleton<ISyncedWorkoutsDb, SyncedWorkoutsDb>();
 			services.AddSingleton<ISyncService, SyncService>();
 
 			// CONVERT
