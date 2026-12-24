@@ -260,9 +260,10 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 
 		var mergeStatus = MergeStatus.Success;
 		string mergeStatusDetail = null;
+		long? resultActivityId = garminActivityId;
 		if (settings.Garmin.MergeFitWithWatch)
 		{
-			(mergeStatus, mergeStatusDetail) = await ApplyFitMergeAsync(garminActivityId, primary, group, auth, settings);
+			(mergeStatus, mergeStatusDetail, resultActivityId) = await ApplyFitMergeAsync(garminActivityId, primary, group, auth, settings);
 		}
 		else
 		{
@@ -287,6 +288,7 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 		{
 			result.MergeStatus = mergeStatus;
 			result.StatusDetail = mergeStatusDetail;
+			result.GarminActivityId = resultActivityId ?? garminActivityId;
 
 			try
 			{
@@ -295,6 +297,7 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 					PelotonWorkoutId = result.PelotonWorkoutId,
 					PelotonWorkoutTitle = result.PelotonWorkoutTitle,
 					GarminActivityId = garminActivityId,
+					ResultActivityId = resultActivityId,
 					MergedAt = DateTime.UtcNow,
 					Source = MergeSource.Auto,
 					Status = mergeStatus,
@@ -332,7 +335,7 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 			.ToList();
 	}
 
-	private async Task<(MergeStatus Status, string Detail)> ApplyFitMergeAsync(
+	private async Task<(MergeStatus Status, string Detail, long? ActivityId)> ApplyFitMergeAsync(
 		long garminActivityId,
 		(P2GWorkout P2GWorkout, GarminEnrichmentResult Result) primary,
 		List<(P2GWorkout P2GWorkout, GarminEnrichmentResult Result)> group,
@@ -396,11 +399,11 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 			if (restoredId is not null)
 			{
 				_logger.Warning("FIT merge: original watch FIT restored to Garmin as activity {RestoredId}", restoredId);
-				return (MergeStatus.OriginalRestored, $"Merge upload failed: {mergeError}");
+				return (MergeStatus.OriginalRestored, $"Merge upload failed: {mergeError}", restoredId);
 			}
 
 			_logger.Error("FIT merge: CRITICAL — restore also failed for {GarminActivityId}. Download the backup from the Activity Merge page to recover manually.", garminActivityId);
-			return (MergeStatus.RestoreFailed, $"Merge upload failed: {mergeError} | Restore also failed: {restoreError}");
+			return (MergeStatus.RestoreFailed, $"Merge upload failed: {mergeError} | Restore also failed: {restoreError}", null);
 		}
 
 		var nameUpdate = new GarminActivityUpdateRequest
@@ -420,7 +423,7 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 			// The merge itself worked; a missing name must not stop it being recorded, or the next sync would merge again.
 			_logger.Warning(e, "FIT merge: merged activity {NewId} uploaded but renaming it failed: {Message}", newActivityId.Value, e.Message);
 		}
-		return (MergeStatus.Success, null);
+		return (MergeStatus.Success, null, newActivityId);
 	}
 
 	/// <summary>

@@ -80,7 +80,10 @@ public record PelotonWorkout
 	public string? Name { get; init; }
 	public long CreatedAt { get; init; }
 	public Uri? ImageUrl { get; set; }
+	/// <summary>P2G is done with this workout and won't sync it again by itself.</summary>
 	public bool IsSynced { get; set; }
+	/// <summary>Merging it into the watch activity failed, so Garmin may have only the watch recording, or nothing.</summary>
+	public bool MergeFailed { get; set; }
 
 }
 

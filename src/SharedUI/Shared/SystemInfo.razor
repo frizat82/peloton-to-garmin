@@ -3,7 +3,7 @@
 @inject IApiClient _apiClient
 
 <div class="row">
-    <div class="col-6">
+    <div class="col-12 col-md-6 text-break">
         <HxListGroup Flush="true">
             <HxListGroupItem>
                 <HxIcon Icon="BootstrapIcon.FileDiff" />
@@ -26,7 +26,7 @@
         </HxListGroup>
     </div>
 
-    <div class="col-6">
+    <div class="col-12 col-md-6 text-break">
         <HxListGroup Flush="true">
             @if (!string.IsNullOrWhiteSpace(systemInfo.Api))
             {

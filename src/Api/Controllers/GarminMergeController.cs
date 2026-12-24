@@ -45,6 +45,7 @@ public class GarminMergeController : Controller
 				PelotonWorkoutId = r.PelotonWorkoutId,
 				PelotonWorkoutTitle = r.PelotonWorkoutTitle,
 				GarminActivityId = r.GarminActivityId,
+				ResultActivityId = r.ResultActivityId,
 				MergedAt = r.MergedAt,
 				Source = r.Source == MergeSource.Manual ? MergeSourceDto.Manual : MergeSourceDto.Auto,
 				Status = r.Status switch

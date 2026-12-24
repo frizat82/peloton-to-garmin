@@ -14,27 +14,28 @@
 		@if (syncStatus.SyncStatus != Api.Contract.Status.NotRunning)
 		{
 			<span> </span>
-			<HxBadge Type="BadgeType.RoundedPill" Color="ThemeColor.Secondary" TextColor="ThemeColor.Light">Next Sync: @syncStatus.NextSyncTime</HxBadge>
+			<HxBadge Type="BadgeType.RoundedPill" Color="ThemeColor.Secondary" TextColor="ThemeColor.Light">Next Sync: @syncStatus.NextSyncTime?.ToLocalTime().ToString("ddd h:mm tt")</HxBadge>
 		}
 	</div>
 </div>
 
-<br />
+<div class="my-3">
+	<a class="btn btn-primary" href="rowtargets"><HxIcon Icon="@BootstrapIcon.Bullseye" /> Row Targets</a>
+</div>
 
-<div class="row">
-
+<div class="list-group mb-3" style="max-width: 40rem;">
 	@foreach (var workout in TodaysWorkouts)
 	{
-		<div class="col-md-auto">
-			<HxCard ImageAlt="Grey area"
-			ImageSrc="@workout.ImageUrl?.ToString()"
-			ImageHeight="180"
-			style="width: 19rem; margin-bottom: 1rem; height: 19rem;">
-				<BodyTemplate>
-					<HxCardTitle>@workout.WorkoutTitle</HxCardTitle>
-					<HxCardSubtitle CssClass="mb-2 text-muted">@DateTimeOffset.FromUnixTimeSeconds(workout.CreatedAt).LocalDateTime.ToString()</HxCardSubtitle>
-				</BodyTemplate>
-			</HxCard>
+		<div class="list-group-item d-flex align-items-center gap-3">
+			@if (workout.ImageUrl is not null)
+			{
+				<img src="@workout.ImageUrl" alt="" width="80" height="48" class="rounded" style="object-fit: cover;" />
+			}
+			<div class="flex-grow-1">
+				<div>@(workout.WorkoutTitle ?? workout.Name)</div>
+				<small class="text-muted">@DateTimeOffset.FromUnixTimeSeconds(workout.CreatedAt).LocalDateTime.ToString("h:mm tt")</small>
+			</div>
+			<SyncBadge Workout="workout" />
 		</div>
 	}
 </div>
@@ -55,10 +56,10 @@
 	{
 		<HxAlert Color="ThemeColor.Primary">No workouts today.</HxAlert>
 	}
-	else
+	else if (TodaysWorkouts.Any(w => !w.IsSynced))
 	{
 		<div class="col-sm-4">
-			<HxButton Color="ThemeColor.Primary" @onclick="SyncTodaysWorkoutsAsync">Sync todays workouts</HxButton>
+			<HxButton Color="ThemeColor.Primary" @onclick="SyncTodaysWorkoutsAsync">Sync today's workouts</HxButton>
 		</div>
 	}
 </div>
@@ -196,6 +197,7 @@
 		SyncPostResponse? syncResponse = null;
 		try
 		{
+			// All of them, because only workouts in the same request can be combined into one Garmin activity.
 			syncResponse = await _apiClient.SyncPostAsync(new SyncPostRequest() { WorkoutIds = TodaysWorkouts.Select(w => w!.Id!).ToList() });
 		}
 		catch (SyncTimeoutException te)
@@ -222,7 +224,10 @@
 				_toaster.AddWarning(warning);
 
 			if (syncResponse?.SyncSuccess ?? false)
+			{
 				_toaster.AddInformation("Success! Synced today's workouts.");
+				TodaysWorkouts = await LoadTodaysWorkoutsAsync();
+			}
 		}
 	}
 

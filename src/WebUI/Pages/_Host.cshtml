@@ -5,4 +5,5 @@
     Layout = "_Layout";
 }
 
-<component type="typeof(SharedUI.App)" render-mode="ServerPrerendered" />
+@* Not prerendered: that would load each page's data from Peloton twice, and again whenever something other than a browser requests "/". *@
+<component type="typeof(SharedUI.App)" render-mode="Server" />

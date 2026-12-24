@@ -3,6 +3,8 @@ using Api.Controllers;
 using Common.Dto;
 using Common.Dto.Peloton;
 using FluentAssertions;
+using Garmin.Database;
+using Garmin.Dto;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
@@ -248,6 +250,25 @@ namespace UnitTests.Api.Controllers
 			response.Should().NotBeNull();
 
 			response.Items.Should().BeInDescendingOrder(i => i.CreatedAt);
+		}
+
+		[Test]
+		public async Task GetAllAsync_MarksSyncedWorkouts_AndFailedMerges()
+		{
+			var autoMocker = new AutoMocker();
+			var controller = autoMocker.CreateInstance<PelotonWorkoutsController>();
+			autoMocker.GetMock<IPelotonService>().SetReturnsDefault(Task.FromResult(new List<Workout>() { new() { Id = "1" }, new() { Id = "2" } }.AsServiceResult()));
+			autoMocker.GetMock<ISyncedWorkoutsDb>().Setup(d => d.GetSyncedWorkoutIdsAsync()).ReturnsAsync(new HashSet<string>() { "2" });
+			autoMocker.GetMock<IGarminMergeDb>().Setup(d => d.GetRecentAsync(It.IsAny<int>())).ReturnsAsync(new List<GarminMergeRecord>()
+			{
+				new() { PelotonWorkoutId = "1", Status = MergeStatus.RestoreFailed },
+				new() { PelotonWorkoutId = "2", Status = MergeStatus.Success },
+			});
+
+			var response = (await controller.GetAsync(new PelotonWorkoutsGetAllRequest() { SinceDate = DateTime.UtcNow.AddDays(-1) })).Value;
+
+			response.Items.Should().ContainSingle(i => i.IsSynced).Which.Id.Should().Be("2");
+			response.Items.Should().ContainSingle(i => i.MergeFailed).Which.Id.Should().Be("1");
 		}
 
 		[Test]

@@ -35,11 +35,12 @@ public class VersionInformationService : IVersionInformationService
 			lock (_lock)
 			{
 				var key = $"LatestReleaseInformation";
-				return _cache.GetOrCreateAsync(key, (cacheEntry) =>
+				return _cache.GetOrCreateAsync(key, async (cacheEntry) =>
 				{
-					cacheEntry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5);
-
-					return _gitHubService.GetLatestReleaseInformationAsync("frizat82", "peloton-to-garmin", Constants.AppVersion);
+					var latest = await _gitHubService.GetLatestReleaseInformationAsync("frizat82", "peloton-to-garmin", Constants.AppVersion);
+					// Without a version the check failed, or there is no release yet.
+					cacheEntry.AbsoluteExpirationRelativeToNow = string.IsNullOrEmpty(latest.LatestVersion) ? TimeSpan.FromHours(1) : TimeSpan.FromDays(1);
+					return latest;
 				});
 			}
 		}
