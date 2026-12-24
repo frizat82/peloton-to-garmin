@@ -1,0 +1,143 @@
+@page "/rowreport"
+@inject IApiClient _apiClient
+@inject IHxMessengerService _toaster;
+
+<PageTitle>P2G Row Report</PageTitle>
+
+<h1>Row Report</h1>
+<p>How close your last rowing classes were to the target paces, at your current Peloton pace level. Only time spent rowing counts.</p>
+
+@if (_error is not null)
+{
+    <HxAlert Color="ThemeColor.Danger">@_error</HxAlert>
+}
+else if (_report is null)
+{
+    <p><HxSpinner /> Loading your rowing classes from Peloton...</p>
+}
+else
+{
+    <HxCard CssClass="mb-3">
+        <BodyTemplate>
+            <p class="mb-0">Your pace level: <strong>@(_report.PaceLevel?.ToString() ?? "not set")</strong></p>
+            @if (_report.Suggestion is { } suggestion)
+            {
+                <p class="mt-2">
+                    <strong>Level @suggestion.Level looks like a better fit.</strong>
+                    You'd be in range @Percent(suggestion.InRange) of the time in these classes, instead of @Percent(suggestion.InRangeNow).
+                </p>
+                @if (_confirming)
+                {
+                    <p>This changes the setting in your Peloton account.</p>
+                    <HxButton Text="@($"Yes, change to level {suggestion.Level}")" Color="ThemeColor.Primary" OnClick="ChangeLevelAsync" Enabled="@(!_saving)" />
+                    <HxButton Text="Cancel" Color="ThemeColor.Secondary" Outline="true" OnClick="@(() => _confirming = false)" Enabled="@(!_saving)" />
+                }
+                else
+                {
+                    <HxButton Text="@($"Change to level {suggestion.Level}...")" Color="ThemeColor.Primary" OnClick="@(() => _confirming = true)" />
+                }
+            }
+        </BodyTemplate>
+    </HxCard>
+
+    @if (_report.Rows.Count == 0)
+    {
+        <p>No recent rowing classes with pace targets and recorded data.</p>
+    }
+
+    @foreach (var row in _report.Rows)
+    {
+        <HxCard CssClass="mb-3 row-report">
+            <HeaderTemplate>@row.ClassTitle <span class="text-muted">@row.StartTime.ToLocalTime().ToString("MMM d")</span></HeaderTemplate>
+            <BodyTemplate>
+                @if (row.Efforts.Count == 0)
+                {
+                    <p class="mb-0">No target paces, because your Peloton account has no rowing pace level.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm mb-0">
+                            <thead>
+                                <tr><th>Effort</th><th>Target</th><th>You</th><th>In range</th><th>Too fast</th><th>Too slow</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var effort in row.Efforts)
+                                {
+                                    var total = effort.InRangeSeconds + effort.TooFastSeconds + effort.TooSlowSeconds;
+                                    <tr>
+                                        <td>@effort.Effort</td>
+                                        <td>@Target(effort)</td>
+                                        <td>@Clock(effort.MedianPaceSeconds)</td>
+                                        <td><strong>@Percent((double)effort.InRangeSeconds / total)</strong> of @Clock(total)</td>
+                                        <td>@Clock(effort.TooFastSeconds)</td>
+                                        <td>@Clock(effort.TooSlowSeconds)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </BodyTemplate>
+        </HxCard>
+    }
+    <p class="text-muted">"You" is your typical (median) split per 500 m. The first 5 seconds of each section don't count. Pausing a class can put its numbers off.</p>
+}
+
+@code {
+    private RowReportGetResponse? _report;
+    private string? _error;
+    private bool _confirming;
+    private bool _saving;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _report = await _apiClient.RowReportGetAsync();
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "UI - Failed to load the row report.");
+            _error = e is ApiClientException ? e.Message : "Failed to load the row report. See logs for details.";
+        }
+    }
+
+    private async Task ChangeLevelAsync()
+    {
+        _saving = true;
+        try
+        {
+            var level = _report!.Suggestion!.Level;
+            await _apiClient.RowPaceLevelPostAsync(new RowPaceLevelPostRequest { Level = level });
+            _toaster.AddInformation($"Your Peloton pace level is now {level}.");
+            await LoadAsync();
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "UI - Failed to change the pace level.");
+            _toaster.AddError(e is ApiClientException ? e.Message : "Failed to change the pace level. See logs for details.");
+        }
+        finally
+        {
+            _saving = false;
+            _confirming = false;
+        }
+    }
+
+    private static string Percent(double share) => $"{Math.Round(share * 100)}%";
+
+    private static string Clock(int seconds) => $"{seconds / 60}:{seconds % 60:00}";
+
+    private static string Target(RowEffortReport effort) => effort.SlowPaceSeconds is { } slow
+        ? $"{Clock(effort.FastPaceSeconds!.Value)}–{Clock(slow)}"
+        : $"{Clock(effort.FastPaceSeconds!.Value)} or slower";
+}

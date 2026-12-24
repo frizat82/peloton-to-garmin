@@ -105,7 +105,7 @@ public class RowTargetsService : IRowTargetsService
 		if (workout.Id == current?.Workout.Id)
 			return current;
 
-		if (!workout.HasClass() || !IsRowing(workout.Fitness_Discipline))
+		if (!workout.HasClass() || !workout.IsRowing())
 			return new LiveClass(workout, null, new List<RowTargetSegmentDto>());
 
 		var settingsTask = _pelotonApi.GetUserSettingsAsync();
@@ -114,7 +114,7 @@ public class RowTargetsService : IRowTargetsService
 
 		var paceLevel = (await settingsTask)?.Pace_Level;
 		var plan = RowClassPlan.Build((await targetsTask)?.Target_Metrics_Data, paceLevel);
-		return new LiveClass(workout, int.TryParse(paceLevel?.Replace("level_", ""), out var level) ? level : null, plan);
+		return new LiveClass(workout, RowClassPlan.ParseLevel(paceLevel), plan);
 	}
 
 	private RowTargetsGetResponse Map(LiveClass? live)
@@ -145,9 +145,6 @@ public class RowTargetsService : IRowTargetsService
 	}
 
 	private static DateTimeOffset StartTime(Workout workout) => DateTimeOffset.FromUnixTimeSeconds(workout.Start_Time);
-
-	private static bool IsRowing(FitnessDiscipline discipline)
-		=> discipline is FitnessDiscipline.Caesar or FitnessDiscipline.Caesar_Bootcamp;
 
 	private record LiveClass(Workout Workout, int? PaceLevel, List<RowTargetSegmentDto> Plan);
 }

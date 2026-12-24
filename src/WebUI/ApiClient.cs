@@ -285,6 +285,36 @@ public class ApiClient : IApiClient
 		}
 	}
 
+	public async Task<RowReportGetResponse> RowReportGetAsync()
+	{
+		try
+		{
+			return await $"{_apiUrl}/api/rowtargets/report"
+				.WithTimeout(60)
+				.GetJsonAsync<RowReportGetResponse>();
+		}
+		catch (FlurlHttpException e)
+		{
+			var error = await e.GetResponseJsonAsync<ErrorResponse>();
+			throw new ApiClientException(error?.Message, e);
+		}
+	}
+
+	public async Task RowPaceLevelPostAsync(RowPaceLevelPostRequest request)
+	{
+		try
+		{
+			await $"{_apiUrl}/api/rowtargets/pacelevel"
+				.WithTimeout(30)
+				.PostJsonAsync(request);
+		}
+		catch (FlurlHttpException e)
+		{
+			var error = await e.GetResponseJsonAsync<ErrorResponse>();
+			throw new ApiClientException(error?.Message, e);
+		}
+	}
+
 	public async Task<RowTargetsGetResponse> RowTargetsGetLiveAsync()
 	{
 		try

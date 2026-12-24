@@ -22,6 +22,8 @@ namespace Peloton
 		Task<RideSegments> GetClassSegmentsAsync(string rideId);
 		Task<RideTargets> GetClassTargetsAsync(string rideId);
 		Task<PelotonUserSettings> GetUserSettingsAsync();
+		/// <summary>Changes the rowing pace level, e.g. "level_6", in the user's Peloton settings.</summary>
+		Task SetPaceLevelAsync(string paceLevel);
 		/// <summary>
 		/// Browse the Peloton class catalog for a given discipline.
 		/// browse_category is the Peloton discipline slug (e.g. "cycling", "running", "strength").
@@ -212,20 +214,26 @@ namespace Peloton
 
 		public async Task<RideTargets> GetClassTargetsAsync(string rideId)
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/ride/{rideId}/details"
+			return await CallAsync(auth => $"{BaseUrl}/ride/{rideId}/details"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
-				.GetJsonAsync<RideTargets>();
+				.GetJsonAsync<RideTargets>());
 		}
 
 		public async Task<PelotonUserSettings> GetUserSettingsAsync()
 		{
-			var auth = await GetAuthAsync();
-			return await $"{BaseUrl}/user/{auth.UserId}/settings"
+			return await CallAsync(auth => $"{BaseUrl}/user/{auth.UserId}/settings"
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
-				.GetJsonAsync<PelotonUserSettings>();
+				.GetJsonAsync<PelotonUserSettings>());
+		}
+
+		public async Task SetPaceLevelAsync(string paceLevel)
+		{
+			await CallAsync(auth => $"{BaseUrl}/user/{auth.UserId}/settings"
+				.WithOAuthBearerToken(auth.Token.AccessToken)
+				.WithCommonHeaders()
+				.PutJsonAsync(new { pace_level = paceLevel }));
 		}
 
 		public async Task<PelotonResponse<Ride>> GetCatalogClassesAsync(string browseCategory, int limit)
