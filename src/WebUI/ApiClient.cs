@@ -285,6 +285,21 @@ public class ApiClient : IApiClient
 		}
 	}
 
+	public async Task<RowTargetsGetResponse> RowTargetsGetLiveAsync()
+	{
+		try
+		{
+			return await $"{_apiUrl}/api/rowtargets/live"
+				.WithTimeout(30)
+				.GetJsonAsync<RowTargetsGetResponse>();
+		}
+		catch (FlurlHttpException e)
+		{
+			var error = await e.GetResponseJsonAsync<ErrorResponse>();
+			throw new ApiClientException(error?.Message, e);
+		}
+	}
+
 	public async Task<GarminMergeGetResponse> GarminMergeGetAsync()
 	{
 		try
