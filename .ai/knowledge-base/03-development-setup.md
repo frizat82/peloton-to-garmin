@@ -3,7 +3,7 @@
 ## Prerequisites
 
 ### Required Software
-- **.NET 9.0 SDK** (version 9.0.101 or later)
+- **.NET 10 SDK** (version 10.0.100 or later)
 - **Visual Studio 2022** (17.0+) or **VS Code** with C# extension
 - **Git** for version control
 - **Docker Desktop** (optional, for containerized development)
@@ -25,10 +25,10 @@ cd peloton-to-garmin
 ### 2. Verify .NET Installation
 ```bash
 dotnet --version
-# Should output: 9.0.101 or later
+# Should output: 10.0.100 or later
 
 dotnet --list-sdks
-# Should show .NET 9.0.101 SDK
+# Should show .NET 10 SDK
 ```
 
 ### 3. Install MAUI Workloads
@@ -134,7 +134,7 @@ Create `.vscode/launch.json`:
       "name": "Launch Console",
       "type": "coreclr",
       "request": "launch",
-      "program": "${workspaceFolder}/src/ConsoleClient/bin/Debug/net9.0/ConsoleClient.dll",
+      "program": "${workspaceFolder}/src/ConsoleClient/bin/Debug/net10.0/ConsoleClient.dll",
       "args": [],
       "cwd": "${workspaceFolder}",
       "stopAtEntry": false
@@ -143,7 +143,7 @@ Create `.vscode/launch.json`:
       "name": "Launch WebUI",
       "type": "coreclr",
       "request": "launch",
-      "program": "${workspaceFolder}/src/WebUI/bin/Debug/net9.0/WebUI.dll",
+      "program": "${workspaceFolder}/src/WebUI/bin/Debug/net10.0/WebUI.dll",
       "args": [],
       "cwd": "${workspaceFolder}",
       "stopAtEntry": false

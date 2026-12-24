@@ -12,7 +12,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": "build-api",
-            "program": "${workspaceFolder}/src/Api/bin/Debug/net9.0/Api.dll",
+            "program": "${workspaceFolder}/src/Api/bin/Debug/net10.0/Api.dll",
             "args": ["--no-launch-profile"],
             "cwd": "${workspaceFolder}/src/Api",
             "env": {
@@ -24,7 +24,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": "build-webui",
-            "program": "${workspaceFolder}/src/WebUI/bin/Debug/net9.0/WebUI.dll",
+            "program": "${workspaceFolder}/src/WebUI/bin/Debug/net10.0/WebUI.dll",
             "args": ["--no-launch-profile"],
             "cwd": "${workspaceFolder}/src/WebUI",
             "env": {
