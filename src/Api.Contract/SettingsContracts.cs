@@ -46,6 +46,7 @@ public class SettingsGetResponse
 		{
 			IsDiscordWebhookUrlSet = !string.IsNullOrWhiteSpace(settings.Notifications.DiscordWebhookUrl),
 			NotifyOnSuccess = settings.Notifications.NotifyOnSuccess,
+			NotifyAfterQuietDays = settings.Notifications.NotifyAfterQuietDays,
 		};
 	}
 
@@ -77,6 +78,7 @@ public class SettingsNotificationsGetResponse
 	/// <summary>The webhook URL is a secret, so only whether one is set is returned.</summary>
 	public bool IsDiscordWebhookUrlSet { get; set; }
 	public bool NotifyOnSuccess { get; set; }
+	public int NotifyAfterQuietDays { get; set; }
 }
 
 public class SettingsNotificationsPostRequest
@@ -85,6 +87,8 @@ public class SettingsNotificationsPostRequest
 	public string? DiscordWebhookUrl { get; set; }
 	public bool RemoveDiscordWebhookUrl { get; set; }
 	public bool NotifyOnSuccess { get; set; }
+	/// <summary>Warn once when no new workout has synced for this many days. 0 turns it off; null keeps the saved value.</summary>
+	public int? NotifyAfterQuietDays { get; set; }
 }
 
 public class SettingsGarminGetResponse

@@ -177,12 +177,20 @@ public class SettingsUpdaterService : ISettingsUpdaterService
 			return result;
 		}
 
+		if (updatedNotificationSettings.NotifyAfterQuietDays is < 0 or > 365)
+		{
+			result.Successful = false;
+			result.Error = new ServiceError() { Message = "Days without a new workout must be between 0 and 365." };
+			return result;
+		}
+
 		var settings = await _settingsService.GetSettingsAsync();
 		if (updatedNotificationSettings.RemoveDiscordWebhookUrl)
 			settings.Notifications.DiscordWebhookUrl = null;
 		else if (!string.IsNullOrEmpty(webhookUrl))
 			settings.Notifications.DiscordWebhookUrl = webhookUrl;
 		settings.Notifications.NotifyOnSuccess = updatedNotificationSettings.NotifyOnSuccess;
+		settings.Notifications.NotifyAfterQuietDays = updatedNotificationSettings.NotifyAfterQuietDays ?? settings.Notifications.NotifyAfterQuietDays;
 
 		await _settingsService.UpdateSettingsAsync(settings);
 		var updatedSettings = await _settingsService.GetSettingsAsync();

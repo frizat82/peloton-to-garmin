@@ -20,6 +20,8 @@ public record SyncedWorkout
 public interface ISyncedWorkoutsDb
 {
 	Task<HashSet<string>> GetSyncedWorkoutIdsAsync();
+	/// <summary>When the newest workout was synced, in UTC. Null when none have been, or if it can't be read.</summary>
+	DateTime? GetLastSyncedAt();
 	Task MarkSyncedAsync(IEnumerable<string> workoutIds);
 }
 
@@ -50,6 +52,25 @@ public class SyncedWorkoutsDb : DbBase<SyncedWorkout>, ISyncedWorkoutsDb
 		{
 			_logger.Error(e, "Failed to get synced workout IDs from db");
 			return Task.FromResult(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+		}
+	}
+
+	public DateTime? GetLastSyncedAt()
+	{
+		using var metrics = DbMetrics.DbActionDuration.WithLabels("get", DbName).NewTimer();
+		using var tracing = Tracing.Trace($"{nameof(SyncedWorkoutsDb)}.{nameof(GetLastSyncedAt)}", TagValue.Db);
+
+		try
+		{
+			return _db.GetCollection<SyncedWorkout>()
+				.AsQueryable()
+				.Select(w => (DateTime?)w.SyncedAt.ToUniversalTime())
+				.Max();
+		}
+		catch (Exception e)
+		{
+			_logger.Error(e, "Failed to get the last synced time from db");
+			return null;
 		}
 	}
 

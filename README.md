@@ -127,6 +127,7 @@ When you run the API and WebUI, `P2G_FORMAT__*` and `P2G_NOTIFICATIONS__*` varia
 | `P2G_APP__POLLINGINTERVALSECONDS` | `86400` | How often to sync (seconds) |
 | `P2G_NOTIFICATIONS__DISCORDWEBHOOKURL` | — | Discord webhook URL for sync notifications. If unset, notifications are disabled. |
 | `P2G_NOTIFICATIONS__NOTIFYONSUCCESS` | `false` | Set to `true` to also receive a Discord message on successful syncs. Failures always notify when a webhook is configured. |
+| `P2G_NOTIFICATIONS__NOTIFYAFTERQUIETDAYS` | `5` | Send one Discord warning when no new workout has synced for this many days. `0` turns it off. |
 
 Full configuration reference: [Wiki](https://philosowaffle.github.io/peloton-to-garmin)
 

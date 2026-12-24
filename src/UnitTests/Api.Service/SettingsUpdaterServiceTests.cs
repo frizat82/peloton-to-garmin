@@ -331,6 +331,21 @@ public class SettingsUpdaterServiceTests
 		response.Result.IsDiscordWebhookUrlSet.Should().BeTrue();
 	}
 
+	[TestCase(null, true, 5)]
+	[TestCase(0, true, 0)]
+	[TestCase(10, true, 10)]
+	[TestCase(-1, false, 5)]
+	[TestCase(366, false, 5)]
+	public async Task UpdateNotificationSettingsAsync_QuietDays(int? days, bool accepted, int expected)
+	{
+		var (service, settings) = BuildForNotifications(null);
+
+		var response = await service.UpdateNotificationSettingsAsync(new SettingsNotificationsPostRequest { NotifyAfterQuietDays = days });
+
+		response.IsErrored().Should().Be(!accepted);
+		settings.Notifications.NotifyAfterQuietDays.Should().Be(expected);
+	}
+
 	[Test]
 	public async Task UpdateNotificationSettingsAsync_With_NullWebhook_KeepsSavedOne()
 	{

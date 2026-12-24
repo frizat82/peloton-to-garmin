@@ -32,6 +32,8 @@ public class NotificationSettings
 {
 	public string DiscordWebhookUrl { get; set; }
 	public bool NotifyOnSuccess { get; set; } = false;
+	/// <summary>Warn once when no new workout has synced for this many days. 0 turns it off.</summary>
+	public int NotifyAfterQuietDays { get; set; } = 5;
 }
 
 public class App
