@@ -24,10 +24,6 @@ namespace Peloton
 		Task<PelotonUserSettings> GetUserSettingsAsync();
 		/// <summary>Changes the rowing pace level, e.g. "level_6", in the user's Peloton settings.</summary>
 		Task SetPaceLevelAsync(string paceLevel);
-		/// <summary>
-		/// Browse the Peloton class catalog for a given discipline.
-		/// browse_category is the Peloton discipline slug (e.g. "cycling", "running", "strength").
-		/// </summary>
 	}
 
 	public class ApiClient : IPelotonApi

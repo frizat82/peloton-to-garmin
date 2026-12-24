@@ -1,7 +1,7 @@
 # System Architecture - Peloton to Garmin (P2G)
 
 ## Overview
-P2G is a .NET 9.0 application that synchronizes workout data from Peloton to Garmin Connect. The system supports multiple deployment models and provides various interfaces for users.
+P2G is a .NET 10 application that synchronizes workout data from Peloton to Garmin Connect. The system supports multiple deployment models and provides various interfaces for users.
 
 ## High-Level Architecture
 
@@ -59,7 +59,7 @@ Garmin Connect
 ## Key Technologies
 
 ### Backend
-- **.NET 9.0** - Primary runtime
+- **.NET 10** - Primary runtime
 - **Flurl.Http** - HTTP client for API calls
 - **Serilog** - Structured logging
 - **Prometheus** - Metrics collection

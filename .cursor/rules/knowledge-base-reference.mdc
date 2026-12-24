@@ -24,7 +24,7 @@ Before implementing any changes to the P2G codebase, you MUST reference the comp
 5. **Check Dependencies**: Understand how changes might affect other components
 
 ### Key Project Context:
-- **.NET 9.0** application with multiple deployment models
+- **.NET 10** application with multiple deployment models
 - **External APIs**: Peloton API and Garmin Connect integration
 - **Core Components**: ConsoleClient, WebUI, API, ClientUI, Sync Service
 - **File Formats**: FIT, TCX, JSON conversion capabilities

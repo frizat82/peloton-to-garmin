@@ -4,7 +4,7 @@
 
 ### Required Software
 - **.NET 10 SDK** (version 10.0.100 or later)
-- **Visual Studio 2022** (17.0+) or **VS Code** with C# extension
+- **Visual Studio 2026** (18.0+) or **VS Code** with C# extension
 - **Git** for version control
 - **Docker Desktop** (optional, for containerized development)
 
