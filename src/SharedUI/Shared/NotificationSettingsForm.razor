@@ -5,7 +5,7 @@
 	<HxCard>
 		<HeaderTemplate>Discord</HeaderTemplate>
 		<BodyTemplate>
-			<p>P2G posts to a Discord channel when a sync fails, and optionally when it succeeds.</p>
+			<p>P2G posts to a Discord channel when a sync fails or Garmin needs you to sign in again, and optionally when a sync succeeds.</p>
 			<HxFormState Enabled="@(!webhookFromEnvironment)">
 				<HxInputText @bind-Value="request.DiscordWebhookUrl" Type="InputType.Password"
 							 Placeholder="@(notificationSettings.IsDiscordWebhookUrlSet ? "Leave blank to keep the current webhook" : "https://discord.com/api/webhooks/...")"
@@ -30,10 +30,15 @@
 				<HxSwitch Text="Also notify when a sync succeeds" @bind-Value="request.NotifyOnSuccess"
 						  Hint="@(notifyOnSuccessFromEnvironment ? SettingsGetResponse.EnvironmentHint(nameof(Settings.Notifications), nameof(NotificationSettings.NotifyOnSuccess)) : null)" />
 			</HxFormState>
+			<br />
+			<HxFormState Enabled="@(!quietDaysFromEnvironment)">
+				<HxInputNumber Label="Warn me after this many days without a new workout" TValue="int?" @bind-Value="request.NotifyAfterQuietDays"
+							   Hint="@(quietDaysFromEnvironment ? SettingsGetResponse.EnvironmentHint(nameof(Settings.Notifications), nameof(NotificationSettings.NotifyAfterQuietDays)) : "Sent once per break. 0 turns it off.")" />
+			</HxFormState>
 		</BodyTemplate>
 	</HxCard>
 	<br />
-	<HxSubmit Color="ThemeColor.Primary" OnClick="SaveNotificationSettings" Enabled="@(!webhookFromEnvironment || !notifyOnSuccessFromEnvironment)">Save</HxSubmit>
+	<HxSubmit Color="ThemeColor.Primary" OnClick="SaveNotificationSettings" Enabled="@(!webhookFromEnvironment || !notifyOnSuccessFromEnvironment || !quietDaysFromEnvironment)">Save</HxSubmit>
 </EditForm>
 
 @code {
@@ -41,6 +46,7 @@
 	private SettingsNotificationsPostRequest request = new();
 	private bool webhookFromEnvironment;
 	private bool notifyOnSuccessFromEnvironment;
+	private bool quietDaysFromEnvironment;
 
 	protected override Task OnInitializedAsync()
 	{
@@ -55,13 +61,14 @@
 
 		webhookFromEnvironment = settings.IsSetByEnvironment(nameof(Settings.Notifications), nameof(NotificationSettings.DiscordWebhookUrl));
 		notifyOnSuccessFromEnvironment = settings.IsSetByEnvironment(nameof(Settings.Notifications), nameof(NotificationSettings.NotifyOnSuccess));
+		quietDaysFromEnvironment = settings.IsSetByEnvironment(nameof(Settings.Notifications), nameof(NotificationSettings.NotifyAfterQuietDays));
 		Show(settings.Notifications);
 	}
 
 	private void Show(SettingsNotificationsGetResponse settings)
 	{
 		notificationSettings = settings;
-		request = new SettingsNotificationsPostRequest { NotifyOnSuccess = settings.NotifyOnSuccess };
+		request = new SettingsNotificationsPostRequest { NotifyOnSuccess = settings.NotifyOnSuccess, NotifyAfterQuietDays = settings.NotifyAfterQuietDays };
 	}
 
 	// Removing saves straight away, so the page never shows the webhook as removed while it is still stored.
@@ -78,6 +85,10 @@
 		using var tracing = Tracing.ClientTrace($"{nameof(NotificationSettingsForm)}.{nameof(SaveNotificationSettings)}", kind: ActivityKind.Client);
 
 		_toaster.Clear();
+
+		// The environment's value wins anyway, and one the API rejects would block saving the rest.
+		if (quietDaysFromEnvironment)
+			request.NotifyAfterQuietDays = null;
 
 		try
 		{

@@ -270,6 +270,8 @@ else if (_previewItems != null)
 			if (result.SyncSuccess)
 			{
 				_lastSyncMergeResults = result.MergeResults?.Any() == true ? result.MergeResults : null;
+				foreach (var warning in result.Warnings)
+					_toaster.AddWarning(warning);
 				if (result.Errors is null || !result.Errors.Any())
 					_toaster.AddInformation("Successfully synced selected workouts.");
 				else

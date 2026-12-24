@@ -28,12 +28,14 @@ public class BackgroundSyncJob : BackgroundService
 	private readonly ISyncService _syncService;
 	private readonly IGarminAuthenticationService _garminAuthService;
 	private readonly IHttpClientFactory _httpClientFactory;
+	private readonly ISyncedWorkoutsDb _syncedWorkoutsDb;
 
 	private bool? _previousPollingState;
 	private Settings _config;
+	private DateTime _nextSignInWarning = DateTime.MinValue;
 
 
-	public BackgroundSyncJob(ISettingsService settingsService, ISyncStatusDb syncStatusDb, ISyncService syncService, IGarminAuthenticationService garminAuthService, IHttpClientFactory httpClientFactory)
+	public BackgroundSyncJob(ISettingsService settingsService, ISyncStatusDb syncStatusDb, ISyncService syncService, IGarminAuthenticationService garminAuthService, IHttpClientFactory httpClientFactory, ISyncedWorkoutsDb syncedWorkoutsDb)
 	{
 		_settingsService = settingsService;
 		_syncStatusDb = syncStatusDb;
@@ -44,6 +46,7 @@ public class BackgroundSyncJob : BackgroundService
 		_config = new Settings();
 		_garminAuthService = garminAuthService;
 		_httpClientFactory = httpClientFactory;
+		_syncedWorkoutsDb = syncedWorkoutsDb;
 	}
 
 	/// <summary>
@@ -90,10 +93,17 @@ public class BackgroundSyncJob : BackgroundService
 		if (await NeedToWaitForMFAToBeCompletedAsync())
 		{
 			_logger.Information("Can't start background syncing until MFA flow is completed for the first time.");
+			// This runs every few seconds until the user signs in, so say it once per start, and don't rush when Discord didn't take it.
+			if (DateTime.UtcNow >= _nextSignInWarning)
+			{
+				var sent = await BuildNotifier().SendWarningAsync("P2G has stopped syncing because Garmin needs you to sign in again. Open P2G and start a sync to enter the verification code.");
+				_nextSignInWarning = sent ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(10);
+			}
 			await Task.Delay(StepInterval, stoppingToken);
 			return;
 		}
 
+		_nextSignInWarning = DateTime.MinValue;
 		await SyncAsync();
 		await WaitForNextSyncAsync(stoppingToken);
 	}
@@ -175,6 +185,33 @@ public class BackgroundSyncJob : BackgroundService
 		return new DiscordNotificationService(n.DiscordWebhookUrl, n.NotifyOnSuccess, _httpClientFactory.CreateClient());
 	}
 
+	/// <summary>
+	/// Syncing can look healthy while workouts never arrive, e.g. when they stop reaching Peloton. Warns once per break.
+	/// </summary>
+	private async Task WarnIfQuietAsync(IDiscordNotificationService notifier)
+	{
+		try
+		{
+			var days = _config.Notifications.NotifyAfterQuietDays;
+			if (days <= 0 || _syncedWorkoutsDb.GetLastSyncedAt() is not { } lastSynced || (DateTime.UtcNow - lastSynced).TotalDays < days)
+				return;
+
+			var status = await _syncStatusDb.GetSyncStatusAsync();
+			if (status.QuietWarningSentAt?.ToUniversalTime() > lastSynced)
+				return;
+
+			if (await notifier.SendWarningAsync($"No new workouts have synced since {lastSynced.ToLocalTime():MMMM d}. If you've worked out since then, check that it shows up in Peloton."))
+			{
+				status.QuietWarningSentAt = DateTime.UtcNow;
+				await _syncStatusDb.UpsertSyncStatusAsync(status);
+			}
+		}
+		catch (Exception e)
+		{
+			_logger.Warning(e, "Failed to check how long ago the last workout synced.");
+		}
+	}
+
 	private async Task SyncAsync()
 	{
 		using var tracing = Tracing.Trace($"{nameof(BackgroundService)}.{nameof(SyncAsync)}");
@@ -186,13 +223,10 @@ public class BackgroundSyncJob : BackgroundService
 			var result = await _syncService.SyncAsync(_config.Peloton.NumWorkoutsToDownload, forceStackClasses: false);
 			Health.Set(result.SyncSuccess ? HealthStatus.Healthy : HealthStatus.UnHealthy);
 
-			// A sync can succeed while some of its workouts fail.
-			if (result.SyncSuccess && result.Errors.Count == 0)
-				await notifier.SendSuccessAsync(result.MergeResults.Count);
-			else
-				await notifier.SendFailureAsync(result.Errors.Count > 0
-					? string.Join("; ", result.Errors.Select(e => e.Message))
-					: "Unknown error — check logs.");
+			await notifier.SendResultAsync(result);
+			// A failed sync has already been reported.
+			if (result.SyncSuccess)
+				await WarnIfQuietAsync(notifier);
 		}
 		catch (Exception e)
 		{

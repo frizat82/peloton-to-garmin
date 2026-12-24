@@ -220,47 +220,61 @@ namespace Sync
 
 			response.ConversionSuccess = true;
 
+			// Workouts that may still match a watch activity, because Garmin could not be searched. All of them until enriching says otherwise.
+			var uncheckedIds = stackedWorkouts.Select(w => w.Workout?.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
 			// Attempt to enrich existing Garmin device activities before uploading.
 			// Matched workouts have their upload files removed so they won't be re-uploaded.
 			try
 			{
 				// Skip workouts that failed to convert: they are retried next sync and must not be merged repeatedly.
-				var mergeResults = await _enrichmentService.EnrichAsync(stackedWorkouts.Where(w => !failedWorkouts.Contains(w)).ToList());
+				var enrichment = await _enrichmentService.EnrichAsync(stackedWorkouts.Where(w => !failedWorkouts.Contains(w)).ToList()) ?? new List<GarminEnrichmentResult>();
+				uncheckedIds = enrichment.Where(r => r.SearchFailed).Select(r => (string?)r.PelotonWorkoutId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+				var mergeResults = enrichment.Where(r => !r.SearchFailed).ToList();
 				response.MergeResults = mergeResults;
 
 				foreach (var failed in mergeResults.Where(r => r.MergeStatus != MergeStatus.Success))
 					response.Errors.Add(new ServiceError() { Message = $"Failed to merge '{failed.PelotonWorkoutTitle}' into its Garmin activity. {failed.StatusDetail}" });
 
-				unfinishedWorkoutIds.UnionWith(mergeResults.Where(r => r.ShouldRetry).SelectMany(r => StackedWorkoutsCalculator.GetConstituentWorkoutIds(r.PelotonWorkoutId)));
+				unfinishedWorkoutIds.UnionWith(ConstituentIds(mergeResults.Where(r => r.ShouldRetry).Select(r => r.PelotonWorkoutId)));
 
 				// Failed merges are not uploaded either: the matching activity is usually still in Garmin, so that would
 				// leave the workout there twice.
-				if (mergeResults.Any() && _fileHandler.DirExists(settings.App.UploadDirectory))
-				{
-					// Match each file by checking whether any constituent workout ID is a prefix of the filename.
-					var mergedIdParts = new HashSet<string>(
-						mergeResults.SelectMany(r => StackedWorkoutsCalculator.GetConstituentWorkoutIds(r.PelotonWorkoutId)),
-						StringComparer.OrdinalIgnoreCase);
-
-					foreach (var file in Directory.GetFiles(settings.App.UploadDirectory))
-					{
-						var fileName = Path.GetFileName(file);
-						if (mergedIdParts.Any(part => fileName.StartsWith(part, StringComparison.OrdinalIgnoreCase)))
-						{
-							_logger.Debug("Skipping upload for merged workout file: {File}", fileName);
-							File.Delete(file);
-						}
-					}
-				}
+				RemoveUploadFiles(mergeResults.Select(r => r.PelotonWorkoutId), settings);
 
 				// Record finished merges now: if the upload below fails, the next sync must not merge them again.
-				var finishedMergeIds = mergeResults.Where(r => !r.ShouldRetry).SelectMany(r => StackedWorkoutsCalculator.GetConstituentWorkoutIds(r.PelotonWorkoutId)).ToList();
+				var finishedMergeIds = ConstituentIds(mergeResults.Where(r => !r.ShouldRetry).Select(r => r.PelotonWorkoutId));
 				if (finishedMergeIds.Count > 0)
 					await _syncedWorkoutsDb.MarkSyncedAsync(finishedMergeIds);
 			}
 			catch (Exception e)
 			{
 				_logger.Warning(e, "Failed to enrich Garmin activities. Proceeding with normal upload. {Message}", e.Message);
+			}
+
+			// Only after merging: an empty row can still name the watch activity it matches.
+			var mergedIds = response.MergeResults.Select(r => r.PelotonWorkoutId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+			var emptyRows = stackedWorkouts.Where(w => IsEmptyRow(w) && !mergedIds.Contains(w.Workout.Id)).ToList();
+			if (emptyRows.Count > 0)
+			{
+				_logger.Information("Not uploading {Count} rowing workout(s) without any recorded data.", emptyRows.Count);
+				try
+				{
+					RemoveUploadFiles(emptyRows.Select(w => w.Workout.Id), settings);
+				}
+				catch (Exception e)
+				{
+					// An empty activity in Garmin is better than not uploading the other workouts.
+					_logger.Warning(e, "Failed to remove the upload files of rowing workouts without data. {Message}", e.Message);
+					emptyRows.Clear();
+				}
+
+				// Merging is all an empty row is good for, so wait until Garmin can be searched.
+				foreach (var row in emptyRows.Where(w => uncheckedIds.Contains(w.Workout.Id)))
+				{
+					response.Errors.Add(new ServiceError() { Message = $"Could not search Garmin for the watch activity of '{SyncedWorkoutInfo.From(row).Title}'. P2G will try again on the next sync." });
+					unfinishedWorkoutIds.UnionWith(StackedWorkoutsCalculator.GetConstituentWorkoutIds(row.Workout.Id));
+				}
 			}
 
 			try
@@ -312,11 +326,19 @@ namespace Sync
 			}
 
 			response.SyncSuccess = true;
-			unfinishedWorkoutIds.UnionWith(failedWorkouts.SelectMany(w => StackedWorkoutsCalculator.GetConstituentWorkoutIds(w.Workout?.Id)));
+			unfinishedWorkoutIds.UnionWith(ConstituentIds(failedWorkouts.Select(w => w.Workout?.Id)));
 			var syncedWorkoutIds = workoutIds.Where(id => !unfinishedWorkoutIds.Contains(id)).ToList();
 			if (unfinishedWorkoutIds.Count > 0)
 				_logger.Warning("{Count} workout(s) could not be downloaded, converted or merged and will be retried on the next sync: {WorkoutIds}", unfinishedWorkoutIds.Count, unfinishedWorkoutIds);
 			_logger.Information("Sync complete: {Count} workout(s) synced.", syncedWorkoutIds.Count);
+
+			var emptyIds = ConstituentIds(emptyRows.Select(w => w.Workout.Id));
+			var notDone = ConstituentIds(response.MergeResults.Where(r => r.MergeStatus != MergeStatus.Success).Select(r => r.PelotonWorkoutId));
+			notDone.UnionWith(unfinishedWorkoutIds);
+			var done = filteredWorkouts.Where(w => w.Workout?.Id is not null && !notDone.Contains(w.Workout.Id)).ToList();
+			response.SyncedWorkouts = done.Where(w => !emptyIds.Contains(w.Workout.Id)).Select(SyncedWorkoutInfo.From).ToList();
+			response.EmptyWorkouts = done.Where(w => emptyIds.Contains(w.Workout.Id)).Select(SyncedWorkoutInfo.From).ToList();
+
 			await _syncedWorkoutsDb.MarkSyncedAsync(syncedWorkoutIds);
 			return response;
 		}
@@ -339,6 +361,40 @@ namespace Sync
 			}
 
 			return await _enrichmentService.PreviewAsync(workouts);
+		}
+
+		/// <summary>
+		/// A rowing class taken without a rower connected to Peloton: uploading it would add an empty activity to Garmin.
+		/// </summary>
+		private static bool IsEmptyRow(P2GWorkout workout)
+		{
+			return workout.Workout?.Id is not null
+				&& workout.WorkoutType == WorkoutType.Rowing
+				&& workout.WorkoutSamples is { } samples
+				&& !(workout.Workout.Total_Work > 0)
+				&& !(samples.Summaries?.Any(s => s.Value > 0) ?? false)
+				&& !(samples.Metrics?.Any(m => m.Values?.Any(v => v > 0) ?? false) ?? false);
+		}
+
+		private static HashSet<string> ConstituentIds(IEnumerable<string?> workoutIds)
+			=> workoutIds.SelectMany(StackedWorkoutsCalculator.GetConstituentWorkoutIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>Keeps workouts from being uploaded. File names start with the ID of one of the workouts in them.</summary>
+		private void RemoveUploadFiles(IEnumerable<string> workoutIds, Settings settings)
+		{
+			var idParts = ConstituentIds(workoutIds);
+			if (idParts.Count == 0 || !_fileHandler.DirExists(settings.App.UploadDirectory))
+				return;
+
+			foreach (var file in Directory.GetFiles(settings.App.UploadDirectory))
+			{
+				var fileName = Path.GetFileName(file);
+				if (idParts.Any(part => fileName.StartsWith(part, StringComparison.OrdinalIgnoreCase)))
+				{
+					_logger.Debug("Skipping upload for workout file: {File}", fileName);
+					File.Delete(file);
+				}
+			}
 		}
 
 		/// <summary>

@@ -1,5 +1,6 @@
 using Common.Dto;
 using Common.Dto.Peloton;
+using Common.Helpers;
 using Common.Observe;
 using Common.Service;
 using Conversion;
@@ -22,7 +23,7 @@ public interface IGarminActivityEnrichmentService
 {
 	/// <summary>
 	/// Attempts to match each workout to an existing Garmin activity and enrich it with Peloton stats.
-	/// Returns enrichment results for each successfully merged workout.
+	/// Returns a result for each workout that matched, and one marked SearchFailed for each that could not be looked up.
 	/// </summary>
 	Task<ICollection<GarminEnrichmentResult>> EnrichAsync(IEnumerable<P2GWorkout> workouts);
 
@@ -84,7 +85,7 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 		if (!auth.IsSignedIn())
 		{
 			_logger.Warning("Not authenticated with Garmin, skipping activity enrichment.");
-			return empty;
+			return workouts.Where(w => w.Workout is not null).Select(w => SearchFailedResult(w.Workout)).ToList();
 		}
 
 		return await RunMatchingAsync(workouts, auth, settings, dryRun: false);
@@ -130,9 +131,7 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 			catch (Exception e)
 			{
 				_logger.Error(e, "Failed to search Garmin activities for date {Date}. {Message}", dateGroup.Key, e.Message);
-				if (dryRun)
-					foreach (var w in dateGroup)
-						results.Add(NoMatchResult(w.Workout));
+				results.AddRange(dateGroup.Select(w => SearchFailedResult(w.Workout)));
 				continue;
 			}
 
@@ -576,6 +575,13 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 		HasMatch = false,
 	};
 
+	private static GarminEnrichmentResult SearchFailedResult(Workout workout)
+	{
+		var result = NoMatchResult(workout);
+		result.SearchFailed = true;
+		return result;
+	}
+
 	private static (GarminActivitySummary Activity, double DeltaSeconds)? FindBestMatch(ICollection<GarminActivitySummary> activities, DateTime pelotonStartUtc, Workout workout, int windowSeconds)
 	{
 		var garminSportKey = GetGarminSportKey(workout);
@@ -665,22 +671,10 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 
 	private static string BuildActivityName(Workout workout)
 	{
-		var title = workout.Ride?.Title;
+		var title = WorkoutHelper.GetDisplayTitle(workout);
 		var instructorName = workout.Ride?.Instructor?.Name;
 
-		// Peloton sometimes returns the fitness discipline name as the ride title
-		// (e.g. "Caesar_Bootcamp", "Circuit") rather than the actual class title.
-		// Use a friendly name in those cases.
-		if (title == workout.Fitness_Discipline.ToString())
-			title = workout.Fitness_Discipline switch
-			{
-				FitnessDiscipline.Caesar_Bootcamp => "Row Bootcamp",
-				FitnessDiscipline.Circuit => "Tread Bootcamp",
-				FitnessDiscipline.Bike_Bootcamp => "Cycling Bootcamp",
-				_ => workout.Name,
-			};
-
-		if (string.IsNullOrWhiteSpace(title))
+		if (title is null)
 			return null;
 
 		if (!string.IsNullOrWhiteSpace(instructorName))

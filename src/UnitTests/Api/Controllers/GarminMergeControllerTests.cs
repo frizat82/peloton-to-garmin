@@ -109,6 +109,23 @@ namespace UnitTests.Api.Controllers
 		}
 
 		[Test]
+		public async Task PostAsync_When_RowHasNoData_Should_NotSayItWasUploaded()
+		{
+			var mocker = new AutoMocker();
+			var controller = mocker.CreateInstance<GarminMergeController>();
+			var syncResult = new SyncResult { SyncSuccess = true, EmptyWorkouts = new List<SyncedWorkoutInfo> { new("Row", TimeSpan.Zero) } };
+			mocker.GetMock<ISyncService>()
+				.Setup(s => s.SyncAsync(It.IsAny<IEnumerable<string>>(), null, false))
+				.ReturnsAsync(syncResult);
+
+			var actionResult = await controller.PostAsync(new GarminMergePostRequest { WorkoutId = "workout1" });
+
+			var response = (actionResult.Result as OkObjectResult)?.Value as GarminMergePostResponse;
+			response.Success.Should().BeFalse();
+			response.Message.Should().Contain("Not uploaded");
+		}
+
+		[Test]
 		public async Task PostAsync_When_SyncFailed_Returns_ErrorMessage()
 		{
 			var mocker = new AutoMocker();
