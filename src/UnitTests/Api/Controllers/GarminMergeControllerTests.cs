@@ -122,7 +122,7 @@ namespace UnitTests.Api.Controllers
 
 			var response = (actionResult.Result as OkObjectResult)?.Value as GarminMergePostResponse;
 			response.Success.Should().BeFalse();
-			response.Message.Should().Contain("Nothing was uploaded");
+			response.Message.Should().Contain("Not uploaded");
 		}
 
 		[Test]

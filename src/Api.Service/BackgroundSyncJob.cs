@@ -93,7 +93,7 @@ public class BackgroundSyncJob : BackgroundService
 		if (await NeedToWaitForMFAToBeCompletedAsync())
 		{
 			_logger.Information("Can't start background syncing until MFA flow is completed for the first time.");
-			// This runs every few seconds until the user signs in, so say it once, and don't rush when Discord didn't take it.
+			// This runs every few seconds until the user signs in, so say it once per start, and don't rush when Discord didn't take it.
 			if (DateTime.UtcNow >= _nextSignInWarning)
 			{
 				var sent = await BuildNotifier().SendWarningAsync("P2G has stopped syncing because Garmin needs you to sign in again. Open P2G and start a sync to enter the verification code.");
@@ -190,18 +190,25 @@ public class BackgroundSyncJob : BackgroundService
 	/// </summary>
 	private async Task WarnIfQuietAsync(IDiscordNotificationService notifier)
 	{
-		var days = _config.Notifications.NotifyAfterQuietDays;
-		if (days <= 0 || _syncedWorkoutsDb.GetLastSyncedAt() is not { } lastSynced || (DateTime.UtcNow - lastSynced).TotalDays < days)
-			return;
-
-		var status = await _syncStatusDb.GetSyncStatusAsync();
-		if (status.QuietWarningSentAt?.ToUniversalTime() > lastSynced)
-			return;
-
-		if (await notifier.SendWarningAsync($"No new workouts have synced since {lastSynced.ToLocalTime():MMMM d}. If you've worked out since then, check that it shows up in Peloton."))
+		try
 		{
-			status.QuietWarningSentAt = DateTime.UtcNow;
-			await _syncStatusDb.UpsertSyncStatusAsync(status);
+			var days = _config.Notifications.NotifyAfterQuietDays;
+			if (days <= 0 || _syncedWorkoutsDb.GetLastSyncedAt() is not { } lastSynced || (DateTime.UtcNow - lastSynced).TotalDays < days)
+				return;
+
+			var status = await _syncStatusDb.GetSyncStatusAsync();
+			if (status.QuietWarningSentAt?.ToUniversalTime() > lastSynced)
+				return;
+
+			if (await notifier.SendWarningAsync($"No new workouts have synced since {lastSynced.ToLocalTime():MMMM d}. If you've worked out since then, check that it shows up in Peloton."))
+			{
+				status.QuietWarningSentAt = DateTime.UtcNow;
+				await _syncStatusDb.UpsertSyncStatusAsync(status);
+			}
+		}
+		catch (Exception e)
+		{
+			_logger.Warning(e, "Failed to check how long ago the last workout synced.");
 		}
 	}
 
@@ -219,16 +226,7 @@ public class BackgroundSyncJob : BackgroundService
 			await notifier.SendResultAsync(result);
 			// A failed sync has already been reported.
 			if (result.SyncSuccess)
-			{
-				try
-				{
-					await WarnIfQuietAsync(notifier);
-				}
-				catch (Exception e)
-				{
-					_logger.Warning(e, "Failed to check how long ago the last workout synced.");
-				}
-			}
+				await WarnIfQuietAsync(notifier);
 		}
 		catch (Exception e)
 		{

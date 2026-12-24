@@ -637,6 +637,13 @@ namespace UnitTests.Sync
 			synced.Should().Equal("merged");
 		}
 
+		[TestCase(FitnessDiscipline.Caesar_Bootcamp, "Caesar_Bootcamp", "Row Bootcamp")]
+		[TestCase(FitnessDiscipline.Caesar, "20 min Intervals Row", "20 min Intervals Row")]
+		[TestCase(FitnessDiscipline.Caesar, null, "Just Row")]
+		public void SyncedWorkoutInfo_UsesAReadableTitle(FitnessDiscipline discipline, string rideTitle, string expected)
+			=> SyncedWorkoutInfo.From(new P2GWorkout { Workout = new Workout { Fitness_Discipline = discipline, Title = "Just Row", Ride = new Ride { Title = rideTitle } } })
+				.Title.Should().Be(expected);
+
 		private static P2GWorkout Row(string id, double? distance) => new()
 		{
 			Workout = new Workout { Id = id, Fitness_Discipline = FitnessDiscipline.Caesar, Ride = new Ride { Title = $"{id} class" } },

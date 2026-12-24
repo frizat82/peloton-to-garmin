@@ -220,8 +220,8 @@ namespace Sync
 
 			response.ConversionSuccess = true;
 
-			// Workouts that may still match a watch activity, because Garmin could not be searched. Null: none could be.
-			HashSet<string>? uncheckedIds = null;
+			// Workouts that may still match a watch activity, because Garmin could not be searched. All of them until enriching says otherwise.
+			var uncheckedIds = stackedWorkouts.Select(w => w.Workout?.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
 			// Attempt to enrich existing Garmin device activities before uploading.
 			// Matched workouts have their upload files removed so they won't be re-uploaded.
@@ -229,21 +229,21 @@ namespace Sync
 			{
 				// Skip workouts that failed to convert: they are retried next sync and must not be merged repeatedly.
 				var enrichment = await _enrichmentService.EnrichAsync(stackedWorkouts.Where(w => !failedWorkouts.Contains(w)).ToList()) ?? new List<GarminEnrichmentResult>();
-				uncheckedIds = enrichment.Where(r => r.SearchFailed).Select(r => r.PelotonWorkoutId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+				uncheckedIds = enrichment.Where(r => r.SearchFailed).Select(r => (string?)r.PelotonWorkoutId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 				var mergeResults = enrichment.Where(r => !r.SearchFailed).ToList();
 				response.MergeResults = mergeResults;
 
 				foreach (var failed in mergeResults.Where(r => r.MergeStatus != MergeStatus.Success))
 					response.Errors.Add(new ServiceError() { Message = $"Failed to merge '{failed.PelotonWorkoutTitle}' into its Garmin activity. {failed.StatusDetail}" });
 
-				unfinishedWorkoutIds.UnionWith(mergeResults.Where(r => r.ShouldRetry).SelectMany(r => StackedWorkoutsCalculator.GetConstituentWorkoutIds(r.PelotonWorkoutId)));
+				unfinishedWorkoutIds.UnionWith(ConstituentIds(mergeResults.Where(r => r.ShouldRetry).Select(r => r.PelotonWorkoutId)));
 
 				// Failed merges are not uploaded either: the matching activity is usually still in Garmin, so that would
 				// leave the workout there twice.
 				RemoveUploadFiles(mergeResults.Select(r => r.PelotonWorkoutId), settings);
 
 				// Record finished merges now: if the upload below fails, the next sync must not merge them again.
-				var finishedMergeIds = mergeResults.Where(r => !r.ShouldRetry).SelectMany(r => StackedWorkoutsCalculator.GetConstituentWorkoutIds(r.PelotonWorkoutId)).ToList();
+				var finishedMergeIds = ConstituentIds(mergeResults.Where(r => !r.ShouldRetry).Select(r => r.PelotonWorkoutId));
 				if (finishedMergeIds.Count > 0)
 					await _syncedWorkoutsDb.MarkSyncedAsync(finishedMergeIds);
 			}
@@ -270,7 +270,7 @@ namespace Sync
 				}
 
 				// Merging is all an empty row is good for, so wait until Garmin can be searched.
-				foreach (var row in emptyRows.Where(w => uncheckedIds is null || uncheckedIds.Contains(w.Workout.Id)))
+				foreach (var row in emptyRows.Where(w => uncheckedIds.Contains(w.Workout.Id)))
 				{
 					response.Errors.Add(new ServiceError() { Message = $"Could not search Garmin for the watch activity of '{SyncedWorkoutInfo.From(row).Title}'. P2G will try again on the next sync." });
 					unfinishedWorkoutIds.UnionWith(StackedWorkoutsCalculator.GetConstituentWorkoutIds(row.Workout.Id));
@@ -326,18 +326,18 @@ namespace Sync
 			}
 
 			response.SyncSuccess = true;
-			unfinishedWorkoutIds.UnionWith(failedWorkouts.SelectMany(w => StackedWorkoutsCalculator.GetConstituentWorkoutIds(w.Workout?.Id)));
+			unfinishedWorkoutIds.UnionWith(ConstituentIds(failedWorkouts.Select(w => w.Workout?.Id)));
 			var syncedWorkoutIds = workoutIds.Where(id => !unfinishedWorkoutIds.Contains(id)).ToList();
 			if (unfinishedWorkoutIds.Count > 0)
 				_logger.Warning("{Count} workout(s) could not be downloaded, converted or merged and will be retried on the next sync: {WorkoutIds}", unfinishedWorkoutIds.Count, unfinishedWorkoutIds);
 			_logger.Information("Sync complete: {Count} workout(s) synced.", syncedWorkoutIds.Count);
 
-			var emptyIds = emptyRows.SelectMany(w => StackedWorkoutsCalculator.GetConstituentWorkoutIds(w.Workout.Id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-			var failedMergeIds = response.MergeResults.Where(r => r.MergeStatus != MergeStatus.Success).SelectMany(r => StackedWorkoutsCalculator.GetConstituentWorkoutIds(r.PelotonWorkoutId));
-			var notDone = unfinishedWorkoutIds.Union(failedMergeIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
-			var finished = filteredWorkouts.Where(w => w.Workout?.Id is not null && !notDone.Contains(w.Workout.Id)).ToLookup(w => emptyIds.Contains(w.Workout.Id), SyncedWorkoutInfo.From);
-			response.SyncedWorkouts = finished[false].ToList();
-			response.EmptyWorkouts = finished[true].ToList();
+			var emptyIds = ConstituentIds(emptyRows.Select(w => w.Workout.Id));
+			var notDone = ConstituentIds(response.MergeResults.Where(r => r.MergeStatus != MergeStatus.Success).Select(r => r.PelotonWorkoutId));
+			notDone.UnionWith(unfinishedWorkoutIds);
+			var done = filteredWorkouts.Where(w => w.Workout?.Id is not null && !notDone.Contains(w.Workout.Id)).ToList();
+			response.SyncedWorkouts = done.Where(w => !emptyIds.Contains(w.Workout.Id)).Select(SyncedWorkoutInfo.From).ToList();
+			response.EmptyWorkouts = done.Where(w => emptyIds.Contains(w.Workout.Id)).Select(SyncedWorkoutInfo.From).ToList();
 
 			await _syncedWorkoutsDb.MarkSyncedAsync(syncedWorkoutIds);
 			return response;
@@ -376,10 +376,13 @@ namespace Sync
 				&& !(samples.Metrics?.Any(m => m.Values?.Any(v => v > 0) ?? false) ?? false);
 		}
 
+		private static HashSet<string> ConstituentIds(IEnumerable<string?> workoutIds)
+			=> workoutIds.SelectMany(StackedWorkoutsCalculator.GetConstituentWorkoutIds).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
 		/// <summary>Keeps workouts from being uploaded. File names start with the ID of one of the workouts in them.</summary>
 		private void RemoveUploadFiles(IEnumerable<string> workoutIds, Settings settings)
 		{
-			var idParts = workoutIds.SelectMany(StackedWorkoutsCalculator.GetConstituentWorkoutIds).ToList();
+			var idParts = ConstituentIds(workoutIds);
 			if (idParts.Count == 0 || !_fileHandler.DirExists(settings.App.UploadDirectory))
 				return;
 

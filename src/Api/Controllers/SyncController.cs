@@ -66,7 +66,7 @@ public class SyncController : Controller
 			PelotonDownloadSuccess = syncResult.PelotonDownloadSuccess,
 			ConverToFitSuccess = syncResult.ConversionSuccess,
 			UploadToGarminSuccess = syncResult.UploadToGarminSuccess,
-			EmptyWorkouts = syncResult.EmptyWorkouts.Select(w => w.Title).ToList(),
+			Warnings = syncResult.EmptyWorkouts.Select(w => $"{SyncResult.EmptyWorkoutMessage} {w.Title}").ToList(),
 			Errors = syncResult.Errors.Select(e => new Contract.ErrorResponse(e.Message)).ToList(),
 			MergeResults = syncResult.MergeResults.Where(r => r.MergeStatus == MergeStatus.Success).Select(r => new SyncMergeResultItem
 			{
@@ -121,7 +121,7 @@ public class SyncController : Controller
 			PelotonDownloadSuccess = syncResult.PelotonDownloadSuccess,
 			ConverToFitSuccess = syncResult.ConversionSuccess,
 			UploadToGarminSuccess = syncResult.UploadToGarminSuccess,
-			EmptyWorkouts = syncResult.EmptyWorkouts.Select(w => w.Title).ToList(),
+			Warnings = syncResult.EmptyWorkouts.Select(w => $"{SyncResult.EmptyWorkoutMessage} {w.Title}").ToList(),
 			Errors = syncResult.Errors.Select(e => new Contract.ErrorResponse(e.Message)).ToList()
 		};
 

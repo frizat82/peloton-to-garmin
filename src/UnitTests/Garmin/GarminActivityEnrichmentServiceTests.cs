@@ -102,7 +102,7 @@ namespace UnitTests.Garmin
 
 			var result = await service.EnrichAsync(new[] { BuildWorkout() });
 
-			result.Should().BeEmpty();
+			result.Should().ContainSingle().Which.SearchFailed.Should().BeTrue("a match may exist");
 			mocker.GetMock<IGarminApiClient>().Verify(c => c.SearchActivitiesAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<GarminApiAuthentication>()), Times.Never);
 		}
 

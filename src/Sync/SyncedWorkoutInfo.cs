@@ -1,4 +1,5 @@
 using Common.Dto;
+using Common.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -12,7 +13,7 @@ public record SyncedWorkoutInfo(string Title, TimeSpan Duration, double Distance
 	public static SyncedWorkoutInfo From(P2GWorkout p2gWorkout)
 	{
 		var workout = p2gWorkout.Workout;
-		var title = new[] { workout.Ride?.Title, workout.Title, workout.Name }.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
+		var title = WorkoutHelper.GetDisplayTitle(workout) ?? workout.Title ?? workout.Name;
 		var seconds = p2gWorkout.WorkoutSamples?.Duration is > 0 and var duration
 			? duration
 			: Math.Max(0, (workout.End_Time ?? workout.Start_Time) - workout.Start_Time);

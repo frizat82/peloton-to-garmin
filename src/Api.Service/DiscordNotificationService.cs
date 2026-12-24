@@ -1,6 +1,7 @@
 using Common.Observe;
 using Serilog;
 using Sync;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -36,10 +37,10 @@ public class DiscordNotificationService : IDiscordNotificationService
 
 	public async Task SendResultAsync(SyncResult result)
 	{
-		var errors = string.Join("\n", result.Errors.Select(e => $"• {e.Message}"));
+		var errors = Bullets(result.Errors.Select(e => e.Message));
 		if (!result.SyncSuccess)
 		{
-			await SendFailureAsync(errors.Length > 0 ? $"\n{errors}" : "Unknown error — check logs.");
+			await SendFailureAsync(errors.Length > 0 ? errors : "Unknown error — check logs.");
 			return;
 		}
 
@@ -52,20 +53,22 @@ public class DiscordNotificationService : IDiscordNotificationService
 			1 => "Synced 1 workout:",
 			var count => $"Synced {count} workouts:",
 		};
-		message += string.Concat(result.SyncedWorkouts.Select(w => $"\n• {w}"));
+		message += Bullets(result.SyncedWorkouts);
 
 		if (result.EmptyWorkouts.Count > 0)
-			message += "\nNot uploaded, because Peloton recorded no rowing data:" + string.Concat(result.EmptyWorkouts.Select(w => $"\n• {w}"));
+			message += $"\n{SyncResult.EmptyWorkoutMessage}{Bullets(result.EmptyWorkouts)}";
 
 		// Problems go first: a long message is cut off at the end.
 		await PostAsync(errors.Length > 0
-			? $"⚠️ P2G sync finished with problems:\n{errors}\n{message}"
+			? $"⚠️ P2G sync finished with problems:{errors}\n{message}"
 			: $"✅ {message}");
 	}
 
 	public Task SendFailureAsync(string errorMessage) => PostAsync($"❌ P2G sync failed: {errorMessage}");
 
 	public Task<bool> SendWarningAsync(string message) => PostAsync($"⚠️ {message}");
+
+	private static string Bullets<T>(IEnumerable<T> items) => string.Concat(items.Select(i => $"\n• {i}"));
 
 	private async Task<bool> PostAsync(string message)
 	{

@@ -74,8 +74,8 @@ public record SyncPostResponse
 	public bool? ConverToFitSuccess { get; init; }
 	public bool? UploadToGarminSuccess { get; init; }
 	public ICollection<ErrorResponse> Errors { get; init; }
-	/// <summary>Titles of rowing classes that were not uploaded because Peloton recorded no rowing data.</summary>
-	public ICollection<string> EmptyWorkouts { get; init; } = new List<string>();
+	/// <summary>Things the user should know about a sync that otherwise worked, e.g. a workout that was not uploaded.</summary>
+	public ICollection<string> Warnings { get; init; } = new List<string>();
 	public ICollection<SyncMergeResultItem> MergeResults { get; init; }
 }
 
@@ -112,6 +112,6 @@ public record SyncRecentPostResponse
 	public bool? ConverToFitSuccess { get; init; }
 	public bool? UploadToGarminSuccess { get; init; }
 	public ICollection<ErrorResponse> Errors { get; init; }
-	/// <summary>Titles of rowing classes that were not uploaded because Peloton recorded no rowing data.</summary>
-	public ICollection<string> EmptyWorkouts { get; init; } = new List<string>();
+	/// <summary>Things the user should know about a sync that otherwise worked, e.g. a workout that was not uploaded.</summary>
+	public ICollection<string> Warnings { get; init; } = new List<string>();
 }
