@@ -45,6 +45,7 @@ public record RowEffortReport
 	public int InRangeSeconds { get; init; }
 	public int TooFastSeconds { get; init; }
 	public int TooSlowSeconds { get; init; }
+	public int TotalSeconds => InRangeSeconds + TooFastSeconds + TooSlowSeconds;
 }
 
 public record RowPaceLevelPostRequest

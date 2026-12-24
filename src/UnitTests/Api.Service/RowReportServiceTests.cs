@@ -54,8 +54,9 @@ public class RowReportServiceTests
 		public override DateTimeOffset GetUtcNow() => Time;
 	}
 
-	private static (RowReportService Service, Mock<IPelotonApi> Api) Create(int rows, WorkoutSamples samples, Clock clock = null)
+	private static (RowReportService Service, Mock<IPelotonApi> Api) Create(int rows, WorkoutSamples samples, Clock clock = null, Mock<IRowTargetsService> targets = null)
 	{
+		targets ??= new Mock<IRowTargetsService>();
 		var api = new Mock<IPelotonApi>();
 		api.Setup(a => a.GetWorkoutsAsync(50, 0)).ReturnsAsync(new PagedPelotonResponse<Workout>
 		{
@@ -67,7 +68,7 @@ public class RowReportServiceTests
 		api.Setup(a => a.GetUserSettingsAsync()).ReturnsAsync(new PelotonUserSettings { Pace_Level = "level_6" });
 		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(ModerateClass());
 		api.Setup(a => a.GetWorkoutSamplesByIdAsync(It.IsAny<string>())).ReturnsAsync(samples);
-		return (new RowReportService(api.Object, clock ?? new Clock()), api);
+		return (new RowReportService(api.Object, targets.Object, clock ?? new Clock()), api);
 	}
 
 	[Test]
@@ -183,7 +184,8 @@ public class RowReportServiceTests
 	[Test]
 	public async Task SetPaceLevel_OnlyAcceptsPelotonsLevels()
 	{
-		var (service, api) = Create(0, null);
+		var targets = new Mock<IRowTargetsService>();
+		var (service, api) = Create(0, null, targets: targets);
 
 		(await service.SetPaceLevelAsync(0)).Successful.Should().BeFalse();
 		(await service.SetPaceLevelAsync(11)).Successful.Should().BeFalse();
@@ -191,22 +193,16 @@ public class RowReportServiceTests
 
 		(await service.SetPaceLevelAsync(7)).Successful.Should().BeTrue();
 		api.Verify(a => a.SetPaceLevelAsync("level_7"), Times.Once);
+		targets.Verify(t => t.ReloadPlan(), Times.Once, "a class in progress needs the new paces");
 	}
 
 	[Test]
 	public async Task FailedSignIn_IsReportedToTheUser()
 	{
-		var clock = new Clock();
-		var (service, api) = Create(0, null, clock);
+		var (service, api) = Create(0, null);
 		api.Setup(a => a.GetWorkoutsAsync(50, 0)).ThrowsAsync(new PelotonAuthenticationError("bad password"));
 
 		var error = (await service.GetReportAsync()).Error;
 		(error.Message, error.IsServerException).Should().Be(("bad password", false));
-
-		await service.GetReportAsync();
-		api.Verify(a => a.GetWorkoutsAsync(50, 0), Times.Once, "reloading the page must not sign in again");
-		clock.Time += TimeSpan.FromMinutes(15);
-		await service.GetReportAsync();
-		api.Verify(a => a.GetWorkoutsAsync(50, 0), Times.Exactly(2));
 	}
 }

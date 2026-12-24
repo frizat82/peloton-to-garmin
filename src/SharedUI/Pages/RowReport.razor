@@ -61,21 +61,20 @@ else
                 else
                 {
                     <div class="table-responsive">
-                        <table class="table table-sm mb-0">
+                        <table class="table table-sm small mb-0">
                             <thead>
-                                <tr><th>Effort</th><th>Target</th><th>You</th><th>In range</th><th><span class="d-none d-sm-inline">Too </span>fast</th><th><span class="d-none d-sm-inline">Too </span>slow</th></tr>
+                                <tr><th>Effort</th><th>Target</th><th>You</th><th>In range</th><th><span class="d-none d-sm-inline">Too fast</span><span class="d-sm-none">Fast</span></th><th><span class="d-none d-sm-inline">Too slow</span><span class="d-sm-none">Slow</span></th></tr>
                             </thead>
                             <tbody>
                                 @foreach (var effort in row.Efforts)
                                 {
-                                    var total = effort.InRangeSeconds + effort.TooFastSeconds + effort.TooSlowSeconds;
                                     <tr>
                                         <td>@effort.Effort</td>
-                                        <td>@Target(effort)</td>
-                                        <td>@Clock(effort.MedianPaceSeconds)</td>
-                                        <td><strong>@Percent((double)effort.InRangeSeconds / total)</strong> <span class="d-none d-sm-inline">of @Clock(total)</span></td>
-                                        <td>@Clock(effort.TooFastSeconds)</td>
-                                        <td>@Clock(effort.TooSlowSeconds)</td>
+                                        <td>@PaceFormat.Range(effort.FastPaceSeconds, effort.SlowPaceSeconds)</td>
+                                        <td>@PaceFormat.Clock(effort.MedianPaceSeconds)</td>
+                                        <td><strong>@Percent((double)effort.InRangeSeconds / effort.TotalSeconds)</strong> <span class="d-none d-sm-inline">of @PaceFormat.Clock(effort.TotalSeconds)</span></td>
+                                        <td>@PaceFormat.Clock(effort.TooFastSeconds)</td>
+                                        <td>@PaceFormat.Clock(effort.TooSlowSeconds)</td>
                                     </tr>
                                 }
                             </tbody>
@@ -139,10 +138,4 @@ else
     }
 
     private static string Percent(double share) => $"{Math.Round(share * 100)}%";
-
-    private static string Clock(int seconds) => $"{seconds / 60}:{seconds % 60:00}";
-
-    private static string Target(RowEffortReport effort) => effort.SlowPaceSeconds is { } slow
-        ? $"{Clock(effort.FastPaceSeconds!.Value)}–{Clock(slow)}"
-        : $"{Clock(effort.FastPaceSeconds!.Value)} or slower";
 }

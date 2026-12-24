@@ -32,14 +32,20 @@ public class PelotonAuthApiClient : IPelotonAuthApiClient
 
 	private static readonly TimeSpan MaxRefreshMargin = TimeSpan.FromHours(1);
 
+	/// <summary>Trying again too soon keeps Peloton's block on the network in place.</summary>
+	private static readonly TimeSpan RetryFailedSignInAfter = TimeSpan.FromMinutes(15);
+
 	private readonly ISettingsService _settingsService;
+	private readonly TimeProvider _time;
 	private readonly object _signInLock = new();
 	private Task<PelotonApiAuthentication> _signIn;
 	private (string Email, string Password, string BearerToken) _signInAccount;
+	private DateTimeOffset _signInStartedAt;
 
-	public PelotonAuthApiClient(ISettingsService settingsService)
+	public PelotonAuthApiClient(ISettingsService settingsService, TimeProvider time = null)
 	{
 		_settingsService = settingsService;
+		_time = time ?? TimeProvider.System;
 	}
 
 	public async Task<PelotonApiAuthentication> Authenticate()
@@ -53,8 +59,12 @@ public class PelotonAuthApiClient : IPelotonAuthApiClient
 		Task<PelotonApiAuthentication> signIn;
 		lock (_signInLock)
 		{
-			if (_signIn is null || _signIn.IsCompleted || _signInAccount != account)
+			// A refused sign-in is reused for a while too. New credentials are tried right away.
+			var recentlyRefused = _signIn?.Exception?.InnerException is PelotonAuthenticationError
+				&& _time.GetUtcNow() - _signInStartedAt < RetryFailedSignInAfter;
+			if (_signIn is null || (_signIn.IsCompleted && !recentlyRefused) || _signInAccount != account)
 			{
+				_signInStartedAt = _time.GetUtcNow();
 				_signInAccount = account;
 				_signIn = SignInAsync(settings);
 			}

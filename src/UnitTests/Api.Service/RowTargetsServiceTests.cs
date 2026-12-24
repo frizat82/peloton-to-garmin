@@ -145,22 +145,6 @@ public class RowTargetsServiceTests
 	}
 
 	[Test]
-	public async Task FailedSignIn_IsNotRetriedForFifteenMinutes()
-	{
-		var (service, api, clock) = Create(RowClass());
-		api.Setup(a => a.GetWorkoutsAsync(1, 0)).ThrowsAsync(new PelotonAuthenticationError("blocked"));
-
-		(await service.GetLiveTargetsAsync()).Error.Message.Should().Be("blocked");
-		clock.Now += TimeSpan.FromMinutes(14);
-		await service.GetLiveTargetsAsync();
-		api.Verify(a => a.GetWorkoutsAsync(1, 0), Times.Once);
-
-		clock.Now += TimeSpan.FromMinutes(1);
-		await service.GetLiveTargetsAsync();
-		api.Verify(a => a.GetWorkoutsAsync(1, 0), Times.Exactly(2));
-	}
-
-	[Test]
 	public async Task MissingCredentials_SayWhatToFix()
 	{
 		var (service, api, _) = Create(RowClass());

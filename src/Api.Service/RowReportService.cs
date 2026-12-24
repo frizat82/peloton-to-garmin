@@ -1,4 +1,5 @@
 using Api.Contract;
+using Api.Service.Helpers;
 using Common.Dto;
 using Common.Dto.Peloton;
 using Common.Helpers;
@@ -37,26 +38,21 @@ public class RowReportService : IRowReportService
 	private static readonly TimeSpan DataSettlesAfter = TimeSpan.FromHours(1);
 
 	private readonly IPelotonApi _pelotonApi;
+	private readonly IRowTargetsService _rowTargets;
 	private readonly TimeProvider _time;
-
-	/// <summary>Peloton blocks the network when sign-ins keep coming, so reloading the page must not cause them.</summary>
-	private ServiceResult<RowReportGetResponse>? _signInFailure;
-	private DateTimeOffset _signInFailureUntil;
 
 	/// <summary>Finished classes don't change. A null result means the class has nothing to report on.</summary>
 	private readonly ConcurrentDictionary<string, RowClassResult?> _results = new();
 
-	public RowReportService(IPelotonApi pelotonApi, TimeProvider time)
+	public RowReportService(IPelotonApi pelotonApi, IRowTargetsService rowTargets, TimeProvider time)
 	{
+		_rowTargets = rowTargets;
 		_pelotonApi = pelotonApi;
 		_time = time;
 	}
 
 	public async Task<ServiceResult<RowReportGetResponse>> GetReportAsync()
 	{
-		if (_signInFailure is { } failure && _time.GetUtcNow() < _signInFailureUntil)
-			return failure;
-
 		try
 		{
 			var workouts = await _pelotonApi.GetWorkoutsAsync(pageSize: 50, page: 0);
@@ -98,10 +94,7 @@ public class RowReportService : IRowReportService
 		}
 		catch (Exception e)
 		{
-			var result = Failed<RowReportGetResponse>(e, LoadFailed);
-			if (e is PelotonAuthenticationError)
-				(_signInFailure, _signInFailureUntil) = (result, _time.GetUtcNow() + RowTargetsService.AuthFailureInterval);
-			return result;
+			return Failed<RowReportGetResponse>(e, LoadFailed);
 		}
 	}
 
@@ -113,6 +106,7 @@ public class RowReportService : IRowReportService
 		try
 		{
 			await _pelotonApi.SetPaceLevelAsync(RowClassPlan.LevelSlug(level));
+			_rowTargets.ReloadPlan();
 			return new ServiceResult<bool> { Result = true };
 		}
 		catch (Exception e)
@@ -167,19 +161,13 @@ public class RowReportService : IRowReportService
 	{
 		// Recovery accepts any slow pace, so it says little about the level.
 		var efforts = rows.SelectMany(r => r.ReportAt(RowClassPlan.LevelSlug(level))).Where(e => e.SlowPaceSeconds is not null).ToList();
-		var seconds = efforts.Sum(e => e.InRangeSeconds + e.TooFastSeconds + e.TooSlowSeconds);
+		var seconds = efforts.Sum(e => e.TotalSeconds);
 		return (seconds, seconds == 0 ? 0 : (double)efforts.Sum(e => e.InRangeSeconds) / seconds);
 	}
 
 	private static ServiceResult<T> Failed<T>(Exception e, string message)
 	{
 		_logger.Error(e, "{Message}", message);
-		// Peloton throws ArgumentException when no email or password is configured.
-		var userCanFix = e is PelotonAuthenticationError or ArgumentException;
-		return new ServiceResult<T>
-		{
-			Successful = false,
-			Error = new ServiceError { Exception = e, IsServerException = !userCanFix, Message = userCanFix ? e.Message : $"{message} See logs for more details." },
-		};
+		return new ServiceResult<T> { Successful = false, Error = PelotonErrors.ToServiceError(e, message) };
 	}
 }

@@ -1,4 +1,5 @@
 using Api.Contract;
+using Api.Service.Helpers;
 using Common.Dto;
 using Common.Dto.Peloton;
 using Common.Observe;
@@ -26,9 +27,6 @@ public class RowTargetsService : IRowTargetsService
 	// Every open page polls, so these limit how often Peloton is asked however many there are.
 	private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
 	private static readonly TimeSpan FailureInterval = TimeSpan.FromMinutes(1);
-
-	/// <summary>Peloton blocks the whole network when sign-ins keep coming, and retrying keeps the block in place.</summary>
-	internal static readonly TimeSpan AuthFailureInterval = TimeSpan.FromMinutes(15);
 
 	/// <summary>How long to keep showing a class while Peloton can't be reached.</summary>
 	private static readonly TimeSpan KeepThroughFailure = TimeSpan.FromMinutes(10);
@@ -88,15 +86,8 @@ public class RowTargetsService : IRowTargetsService
 		catch (Exception e)
 		{
 			_logger.Error(e, "Failed to look up the current Peloton class.");
-			var signInFailed = e is PelotonAuthenticationError;
-			_error = new ServiceError
-			{
-				Exception = e,
-				// Peloton throws ArgumentException when no email or password is configured.
-				IsServerException = !(signInFailed || e is ArgumentException),
-				Message = signInFailed || e is ArgumentException ? e.Message : "Failed to look up your current class on Peloton. See logs for more details.",
-			};
-			_refreshAt = _time.GetUtcNow() + (signInFailed ? AuthFailureInterval : FailureInterval);
+			_error = PelotonErrors.ToServiceError(e, "Failed to look up your current class on Peloton.");
+			_refreshAt = _time.GetUtcNow() + FailureInterval;
 		}
 	}
 

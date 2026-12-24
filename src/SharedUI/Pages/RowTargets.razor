@@ -172,23 +172,14 @@
     private static string EffortClass(RowTargetSegmentDto? segment)
         => segment?.Effort is null ? "" : segment.Effort.Split(' ')[^1].ToLowerInvariant();
 
-    private static string PaceText(RowTargetSegmentDto? segment) => segment switch
-    {
-        { FastPaceSeconds: int fast, SlowPaceSeconds: int slow } => $"{Clock(fast)}–{Clock(slow)}",
-        { FastPaceSeconds: int fast } => $"{Clock(fast)} or slower",
-        _ => "",
-    };
+    private static string PaceText(RowTargetSegmentDto? segment) => PaceFormat.Range(segment?.FastPaceSeconds, segment?.SlowPaceSeconds);
 
     private static string StrokeRateText(RowTargetSegmentDto segment)
         => segment.StrokeRateLower == segment.StrokeRateUpper
             ? $"{segment.StrokeRateLower} spm"
             : $"{segment.StrokeRateLower}–{segment.StrokeRateUpper} spm";
 
-    private static string Clock(double seconds)
-    {
-        var whole = (int)Math.Ceiling(Math.Max(0, seconds));
-        return $"{whole / 60}:{whole % 60:00}";
-    }
+    private static string Clock(double seconds) => PaceFormat.Clock((int)Math.Ceiling(Math.Max(0, seconds)));
 
     public void Dispose()
     {
