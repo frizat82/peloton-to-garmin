@@ -39,7 +39,8 @@ public record RowTargetSegmentDto
 {
 	public int Start { get; init; }
 	public int End { get; init; }
-	/// <summary>E.g. "Moderate". Null when the section is off the rower.</summary>
+	public bool OnRower { get; init; }
+	/// <summary>E.g. "Moderate". Null when off the rower, or when Peloton gives no effort.</summary>
 	public string? Effort { get; init; }
 	public int? FastPaceSeconds { get; init; }
 	/// <summary>Null when any slower pace is fine.</summary>

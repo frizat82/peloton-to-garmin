@@ -3,6 +3,15 @@ using System.Collections.Generic;
 namespace Common.Dto.Peloton;
 
 /// <summary>
+/// The targets part of a class's details. Kept apart from <see cref="RideSegments"/> so an unexpected value here
+/// can't break syncing, which reads that for every class.
+/// </summary>
+public record RideTargets
+{
+	public RideTargetMetricsData Target_Metrics_Data { get; init; }
+}
+
+/// <summary>
 /// The class plan: what the instructor asks for, second by second, plus the pace each effort means at each level.
 /// </summary>
 public record RideTargetMetricsData

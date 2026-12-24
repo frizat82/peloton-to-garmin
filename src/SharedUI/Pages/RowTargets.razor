@@ -6,10 +6,10 @@
 <PageTitle>Row Targets</PageTitle>
 
 <div class="row-targets">
-    @if (_error is not null)
+    @if (_failure is not null && _live?.Status != RowTargetsStatus.Active)
     {
-        <p class="message">@_error</p>
-        <p class="hint">Trying again in a minute.</p>
+        <p class="message">@_failure</p>
+        <p class="hint">P2G keeps trying, less often after a failed sign-in.</p>
     }
     else if (_live is null)
     {
@@ -48,6 +48,11 @@
             <div class="next">Next in @Clock(next.Start - position): <b>@EffortName(next)</b> @PaceText(next)</div>
         }
 
+        @if (NotUpdating)
+        {
+            <p class="hint">Not updating: @_failure</p>
+        }
+
         <div class="controls">
             <span>Timing off?</span>
             <button type="button" @onclick="() => NudgeAsync(-10)">−10s</button>
@@ -72,12 +77,17 @@
 
     private readonly CancellationTokenSource _stop = new();
     private RowTargetsGetResponse? _live;
-    private string? _error;
+    private string? _failure;
     private long _receivedAt;
+    /// <summary>The user's timing correction, which only holds for the class it was made in.</summary>
     private int _nudge;
+    private string? _nudgeWorkoutId;
 
     /// <summary>Seconds into the class: Peloton's estimate, plus the time since we got it, plus the user's correction.</summary>
     private double Position => Math.Max(0, _live!.ClassSeconds + Stopwatch.GetElapsedTime(_receivedAt).TotalSeconds + _nudge);
+
+    /// <summary>The targets keep counting through a brief outage, but say so when it lasts.</summary>
+    private bool NotUpdating => _failure is not null && Stopwatch.GetElapsedTime(_receivedAt) > TimeSpan.FromSeconds(30);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -85,7 +95,7 @@
 
         try
         {
-            int.TryParse(await JS.InvokeAsync<string?>("localStorage.getItem", NudgeKey), out _nudge);
+            await LoadNudgeAsync();
             await Task.WhenAll(PollAsync(), TickAsync());
         }
         catch (Exception e) when (e is OperationCanceledException or JSDisconnectedException or ObjectDisposedException)
@@ -100,16 +110,21 @@
         {
             try
             {
-                _live = await _apiClient.RowTargetsGetLiveAsync();
+                var live = await _apiClient.RowTargetsGetLiveAsync();
+                if (live.WorkoutId is not null && live.WorkoutId != _nudgeWorkoutId)
+                {
+                    _nudge = 0;
+                    _nudgeWorkoutId = live.WorkoutId;
+                }
+
+                _live = live;
                 _receivedAt = Stopwatch.GetTimestamp();
-                _error = null;
+                _failure = null;
             }
             catch (Exception e)
             {
                 Log.Warning(e, "UI - Failed to fetch live row targets.");
-                // Keep counting through a brief outage mid-class instead of blanking the targets.
-                if (_live?.Status != RowTargetsStatus.Active)
-                    _error = e is ApiClientException && !string.IsNullOrEmpty(e.Message) ? e.Message : "Can't reach P2G.";
+                _failure = e is ApiClientException && !string.IsNullOrEmpty(e.Message) ? e.Message : "Can't reach P2G.";
             }
 
             await Task.Delay(PollInterval, _stop.Token);
@@ -126,10 +141,31 @@
     private async Task NudgeAsync(int seconds)
     {
         _nudge += seconds;
-        await JS.InvokeVoidAsync("localStorage.setItem", NudgeKey, _nudge.ToString());
+        try
+        {
+            await JS.InvokeVoidAsync("localStorage.setItem", NudgeKey, $"{_nudgeWorkoutId}:{_nudge}");
+        }
+        catch (JSException)
+        {
+            // Storage is blocked in this browser: the correction still works until the page is reloaded.
+        }
     }
 
-    private static string EffortName(RowTargetSegmentDto segment) => segment.Effort ?? "Off the rower";
+    private async Task LoadNudgeAsync()
+    {
+        try
+        {
+            var saved = (await JS.InvokeAsync<string?>("localStorage.getItem", NudgeKey))?.Split(':');
+            if (saved?.Length == 2 && int.TryParse(saved[1], out var nudge))
+                (_nudgeWorkoutId, _nudge) = (saved[0], nudge);
+        }
+        catch (JSException)
+        {
+            // Storage is blocked in this browser.
+        }
+    }
+
+    private static string EffortName(RowTargetSegmentDto segment) => segment.OnRower ? segment.Effort ?? "Row" : "Off the rower";
 
     private static string EffortClass(RowTargetSegmentDto? segment)
         => segment?.Effort is null ? "" : segment.Effort.Split(' ')[^1].ToLowerInvariant();

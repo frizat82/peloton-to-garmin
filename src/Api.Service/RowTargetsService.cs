@@ -20,14 +20,22 @@ public class RowTargetsService : IRowTargetsService
 {
 	private const string InProgress = "IN_PROGRESS";
 
-	/// <summary>Every open page polls, so Peloton is asked at most this often however many there are.</summary>
-	private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+	/// <summary>Peloton's id for the "class" of a workout without one, e.g. Just Row.</summary>
+	private const string NoClassId = "00000000000000000000000000000000";
 
-	/// <summary>Peloton blocks a network that keeps signing in, so a failure is not retried on every poll.</summary>
+	// Every open page polls, so these limit how often Peloton is asked however many there are.
+	private static readonly TimeSpan InClassInterval = TimeSpan.FromSeconds(5);
+	private static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(15);
 	private static readonly TimeSpan FailureInterval = TimeSpan.FromMinutes(1);
 
-	/// <summary>An abandoned class stays in progress on Peloton, so stop showing it a while after it must have ended.</summary>
-	private const int AbandonedAfterSeconds = 15 * 60;
+	/// <summary>Peloton blocks the whole network when sign-ins keep coming, and retrying keeps the block in place.</summary>
+	private static readonly TimeSpan AuthFailureInterval = TimeSpan.FromMinutes(15);
+
+	/// <summary>How long to keep showing a class while Peloton can't be reached.</summary>
+	private static readonly TimeSpan KeepThroughFailure = TimeSpan.FromMinutes(10);
+
+	/// <summary>An abandoned class stays in progress on Peloton. Long enough for any class plus long pauses.</summary>
+	private static readonly TimeSpan AbandonedAfter = TimeSpan.FromHours(4);
 
 	private static readonly ILogger _logger = LogContext.ForClass<RowTargetsService>();
 
@@ -35,7 +43,9 @@ public class RowTargetsService : IRowTargetsService
 	private readonly TimeProvider _time;
 	private readonly SemaphoreSlim _lock = new(1, 1);
 
-	private ServiceResult<LiveClass?>? _latest;
+	private LiveClass? _live;
+	private ServiceError? _error;
+	private DateTimeOffset _loadedAt = DateTimeOffset.MinValue;
 	private DateTimeOffset _refreshAt = DateTimeOffset.MinValue;
 
 	public RowTargetsService(IPelotonApi pelotonApi, TimeProvider time)
@@ -46,42 +56,17 @@ public class RowTargetsService : IRowTargetsService
 
 	public async Task<ServiceResult<RowTargetsGetResponse>> GetLiveTargetsAsync()
 	{
-		var latest = await GetLatestAsync();
-		if (!latest.Successful)
-			return new ServiceResult<RowTargetsGetResponse> { Successful = false, Error = latest.Error };
-
-		return new ServiceResult<RowTargetsGetResponse> { Result = Map(latest.Result) };
-	}
-
-	private async Task<ServiceResult<LiveClass?>> GetLatestAsync()
-	{
 		await _lock.WaitAsync();
 		try
 		{
-			if (_latest is not null && _time.GetUtcNow() < _refreshAt)
-				return _latest;
+			if (_time.GetUtcNow() >= _refreshAt)
+				await RefreshAsync();
 
-			try
-			{
-				_latest = new ServiceResult<LiveClass?> { Result = await LoadAsync(_latest?.Result) };
-				_refreshAt = _time.GetUtcNow() + PollInterval;
-			}
-			catch (Exception e)
-			{
-				_logger.Error(e, "Failed to look up the current Peloton class.");
-				_latest = new ServiceResult<LiveClass?>
-				{
-					Successful = false,
-					Error = new ServiceError
-					{
-						Exception = e,
-						Message = e is PelotonAuthenticationError ? e.Message : "Failed to look up your current class on Peloton. See logs for more details.",
-					},
-				};
-				_refreshAt = _time.GetUtcNow() + FailureInterval;
-			}
+			// The plan doesn't change during a class, so a class already loaded survives a brief failure.
+			if (_error is not null && (_live is null || _time.GetUtcNow() - _loadedAt > KeepThroughFailure))
+				return new ServiceResult<RowTargetsGetResponse> { Successful = false, Error = _error };
 
-			return _latest;
+			return new ServiceResult<RowTargetsGetResponse> { Result = Map(_live) };
 		}
 		finally
 		{
@@ -89,22 +74,44 @@ public class RowTargetsService : IRowTargetsService
 		}
 	}
 
+	private async Task RefreshAsync()
+	{
+		try
+		{
+			_live = await LoadAsync(_live);
+			_error = null;
+			_loadedAt = _time.GetUtcNow();
+			_refreshAt = _loadedAt + (_live is null ? IdleInterval : InClassInterval);
+		}
+		catch (Exception e)
+		{
+			_logger.Error(e, "Failed to look up the current Peloton class.");
+			var signInFailed = e is PelotonAuthenticationError;
+			_error = new ServiceError
+			{
+				Exception = e,
+				Message = signInFailed ? e.Message : "Failed to look up your current class on Peloton. See logs for more details.",
+			};
+			_refreshAt = _time.GetUtcNow() + (signInFailed ? AuthFailureInterval : FailureInterval);
+		}
+	}
+
 	private async Task<LiveClass?> LoadAsync(LiveClass? current)
 	{
 		var workouts = await _pelotonApi.GetWorkoutsAsync(pageSize: 1, page: 0);
 		var workout = workouts?.data?.FirstOrDefault();
-		if (workout?.Status != InProgress)
+		if (workout?.Status != InProgress || _time.GetUtcNow() - StartTime(workout) > AbandonedAfter)
 			return null;
 
 		// The plan doesn't change during a class, so it is only loaded once.
 		if (workout.Id == current?.Workout.Id)
 			return current;
 
-		if (string.IsNullOrWhiteSpace(workout.Ride?.Id) || !IsRowing(workout.Fitness_Discipline))
+		if (string.IsNullOrWhiteSpace(workout.Ride?.Id) || workout.Ride.Id == NoClassId || !IsRowing(workout.Fitness_Discipline))
 			return new LiveClass(workout, null, Array.Empty<RowPlanSegment>());
 
 		var settings = await _pelotonApi.GetUserSettingsAsync();
-		var ride = await _pelotonApi.GetClassSegmentsAsync(workout.Ride.Id);
+		var ride = await _pelotonApi.GetClassTargetsAsync(workout.Ride.Id);
 		return new LiveClass(workout, settings?.Pace_Level, RowClassPlan.Build(ride?.Target_Metrics_Data, settings?.Pace_Level));
 	}
 
@@ -124,10 +131,7 @@ public class RowTargetsService : IRowTargetsService
 
 		// An estimate: past rowing workouts mostly line up when the workout starts at the plan's first section,
 		// i.e. after the class intro. The page lets the user correct it.
-		var elapsed = (_time.GetUtcNow() - DateTimeOffset.FromUnixTimeSeconds(live.Workout.Start_Time)).TotalSeconds;
-		var classSeconds = elapsed + live.Plan[0].Start;
-		if (classSeconds > live.Plan[^1].End + AbandonedAfterSeconds)
-			return new RowTargetsGetResponse { Status = RowTargetsStatus.NoClass };
+		var classSeconds = (_time.GetUtcNow() - StartTime(live.Workout)).TotalSeconds + live.Plan[0].Start;
 
 		return response with
 		{
@@ -138,6 +142,7 @@ public class RowTargetsService : IRowTargetsService
 			{
 				Start = s.Start,
 				End = s.End,
+				OnRower = s.OnRower,
 				Effort = s.Effort,
 				FastPaceSeconds = s.FastPaceSeconds,
 				SlowPaceSeconds = s.SlowPaceSeconds,
@@ -146,6 +151,8 @@ public class RowTargetsService : IRowTargetsService
 			}).ToList(),
 		};
 	}
+
+	private static DateTimeOffset StartTime(Workout workout) => DateTimeOffset.FromUnixTimeSeconds(workout.Start_Time);
 
 	private static bool IsRowing(FitnessDiscipline discipline)
 		=> discipline is FitnessDiscipline.Caesar or FitnessDiscipline.Caesar_Bootcamp;

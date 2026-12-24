@@ -31,7 +31,7 @@ public class RowClassPlanTests
 	}
 	""";
 
-	public static RideSegments Ride => JsonSerializer.Deserialize<RideSegments>(RideDetails, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+	public static RideTargets Ride => JsonSerializer.Deserialize<RideTargets>(RideDetails, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
 	[Test]
 	public void Build_ResolvesEachSection_AtTheGivenLevel_InClassOrder()
@@ -39,10 +39,10 @@ public class RowClassPlanTests
 		var plan = RowClassPlan.Build(Ride.Target_Metrics_Data, "level_6");
 
 		plan.Should().Equal(
-			new RowPlanSegment { Start = 60, End = 120, Effort = "Recovery", FastPaceSeconds = 170, SlowPaceSeconds = null, StrokeRateLower = 18, StrokeRateUpper = 22 },
+			new RowPlanSegment { Start = 60, End = 120, OnRower = true, Effort = "Recovery", FastPaceSeconds = 170, SlowPaceSeconds = null, StrokeRateLower = 18, StrokeRateUpper = 22 },
 			new RowPlanSegment { Start = 120, End = 180 },
-			new RowPlanSegment { Start = 180, End = 240, Effort = "Moderate", FastPaceSeconds = 135, SlowPaceSeconds = 144, StrokeRateLower = 24, StrokeRateUpper = 26 },
-			new RowPlanSegment { Start = 240, End = 300, Effort = "Easy to Moderate", FastPaceSeconds = 135, SlowPaceSeconds = 170, StrokeRateLower = 26, StrokeRateUpper = 28 });
+			new RowPlanSegment { Start = 180, End = 240, OnRower = true, Effort = "Moderate", FastPaceSeconds = 135, SlowPaceSeconds = 144, StrokeRateLower = 24, StrokeRateUpper = 26 },
+			new RowPlanSegment { Start = 240, End = 300, OnRower = true, Effort = "Easy to Moderate", FastPaceSeconds = 135, SlowPaceSeconds = 170, StrokeRateLower = 26, StrokeRateUpper = 28 });
 	}
 
 	[Test]
@@ -54,6 +54,22 @@ public class RowClassPlanTests
 		moderate.StrokeRateLower.Should().Be(24);
 		moderate.FastPaceSeconds.Should().BeNull();
 		moderate.SlowPaceSeconds.Should().BeNull();
+	}
+
+	[Test]
+	public void Build_WithMissingEfforts_StillCountsAsRowing()
+	{
+		RideTargetSegment Section(params RideTargetMetric[] metrics)
+			=> new() { Segment_Type = "caesar", Offsets = new RideTargetOffsets { Start = 0, End = 9 }, Metrics = metrics };
+
+		var data = Ride.Target_Metrics_Data;
+		var noEffort = RowClassPlan.Build(data with { Target_Metrics = new[] { Section(new RideTargetMetric { Name = "stroke_rate", Lower = 24, Upper = 26 }) } }, "level_6").Single();
+		noEffort.OnRower.Should().BeTrue();
+		noEffort.Effort.Should().BeNull();
+		noEffort.StrokeRateUpper.Should().Be(26);
+
+		RowClassPlan.Build(data with { Target_Metrics = new[] { Section(new RideTargetMetric { Name = "pace_intensity", Lower = 99, Upper = 1 }) } }, "level_6")
+			.Single().Effort.Should().Be("Moderate");
 	}
 
 	[Test]

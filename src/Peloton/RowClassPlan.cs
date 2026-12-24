@@ -7,13 +7,14 @@ namespace Peloton;
 
 /// <summary>
 /// One section of a rowing class. Times are seconds on the class timeline, paces are seconds per 500m.
-/// Everything except the times is null when the section is off the rower.
+/// Targets are null when Peloton gives none.
 /// </summary>
 public record RowPlanSegment
 {
 	public int Start { get; init; }
 	/// <summary>Exclusive.</summary>
 	public int End { get; init; }
+	public bool OnRower { get; init; }
 	public string Effort { get; init; }
 	public int? FastPaceSeconds { get; init; }
 	/// <summary>Null when any slower pace is fine (Recovery).</summary>
@@ -56,9 +57,10 @@ public static class RowClassPlan
 
 		return segment with
 		{
-			Effort = lower?.Display_Name == upper?.Display_Name
-				? lower?.Display_Name
-				: $"{lower?.Display_Name} to {upper?.Display_Name}",
+			OnRower = true,
+			Effort = lower is null || upper is null || lower == upper
+				? (lower ?? upper)?.Display_Name
+				: $"{lower.Display_Name} to {upper.Display_Name}",
 			FastPaceSeconds = ToSeconds(FindLevel(upper, paceLevel)?.Fast_Pace),
 			SlowPaceSeconds = slow >= NoSlowLimitSeconds ? null : slow,
 			StrokeRateLower = (int?)strokeRate?.Lower,
