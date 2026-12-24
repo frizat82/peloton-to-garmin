@@ -225,8 +225,8 @@ namespace Sync
 			try
 			{
 				// Skip workouts that failed to convert: they are retried next sync and must not be merged repeatedly.
-				var mergeResults = await _enrichmentService.EnrichAsync(stackedWorkouts.Where(w => !failedWorkouts.Contains(w)).ToList());
-				response.MergeResults = mergeResults ?? response.MergeResults;
+				var mergeResults = await _enrichmentService.EnrichAsync(stackedWorkouts.Where(w => !failedWorkouts.Contains(w)).ToList()) ?? new List<GarminEnrichmentResult>();
+				response.MergeResults = mergeResults;
 
 				foreach (var failed in mergeResults.Where(r => r.MergeStatus != MergeStatus.Success))
 					response.Errors.Add(new ServiceError() { Message = $"Failed to merge '{failed.PelotonWorkoutTitle}' into its Garmin activity. {failed.StatusDetail}" });
