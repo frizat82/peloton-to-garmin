@@ -41,7 +41,7 @@ This knowledge base contains comprehensive documentation for maintaining, fixing
 
 ### Key Project Information
 - **Version**: 5.0.1
-- **Framework**: .NET 9.0
+- **Framework**: .NET 10
 - **Primary Languages**: C#, Blazor, HTML/CSS
 - **Database**: SQLite
 - **Testing**: xUnit, Moq, FluentAssertions

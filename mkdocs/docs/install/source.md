@@ -5,7 +5,7 @@ To compile and run P2G on your machine, follow the below steps.
 
 ## ⬇️ Install
 
-1. Install the latest [dotnet 9.0 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)
+1. Install the latest [dotnet 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 1. Clone the GitHub repository locally, this will result in P2G being cloned into a folder `peloton-to-garmin`
 
 Proceed with the following steps for the specific flavor of P2G you would like to use.

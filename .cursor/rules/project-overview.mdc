@@ -4,7 +4,7 @@ alwaysApply: true
 
 # Peloton to Garmin (P2G) Project Overview
 
-This is a .NET 9.0 application that syncs Peloton workout data to Garmin Connect. The project converts Peloton workouts to FIT/TCX/JSON formats and uploads them to Garmin Connect.
+This is a .NET 10 application that syncs Peloton workout data to Garmin Connect. The project converts Peloton workouts to FIT/TCX/JSON formats and uploads them to Garmin Connect.
 
 ## Key Components:
 - **API** (`src/Api/`): REST API for programmatic access

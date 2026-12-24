@@ -24,11 +24,6 @@ namespace Peloton
 		Task<PelotonUserSettings> GetUserSettingsAsync();
 		/// <summary>Changes the rowing pace level, e.g. "level_6", in the user's Peloton settings.</summary>
 		Task SetPaceLevelAsync(string paceLevel);
-		/// <summary>
-		/// Browse the Peloton class catalog for a given discipline.
-		/// browse_category is the Peloton discipline slug (e.g. "cycling", "running", "strength").
-		/// </summary>
-		Task<PelotonResponse<Ride>> GetCatalogClassesAsync(string browseCategory, int limit);
 	}
 
 	public class ApiClient : IPelotonApi
@@ -234,26 +229,6 @@ namespace Peloton
 				.WithOAuthBearerToken(auth.Token.AccessToken)
 				.WithCommonHeaders()
 				.PutJsonAsync(new { pace_level = paceLevel }));
-		}
-
-		public async Task<PelotonResponse<Ride>> GetCatalogClassesAsync(string browseCategory, int limit)
-		{
-			// /v2/ride/filter is the Peloton catalog browse endpoint.
-			// sort_by=difficulty_estimate is valid but slow (~10-15s); original_air_time is NOT valid (404).
-			// Use 60s timeout and a modest limit to avoid server-side query stalls.
-			return await CallAsync(auth => $"{BaseUrl}/v2/ride/filter"
-				.WithOAuthBearerToken(auth.Token.AccessToken)
-				.WithCommonHeaders()
-				.SetQueryParams(new
-				{
-					browse_category = browseCategory,
-					limit = Math.Min(limit, 30),
-					page = 0,
-					sort_by = "difficulty_estimate",
-					joins = "ride.instructor"
-				})
-				.WithTimeout(60)
-				.GetJsonAsync<PelotonResponse<Ride>>());
 		}
 	}
 }

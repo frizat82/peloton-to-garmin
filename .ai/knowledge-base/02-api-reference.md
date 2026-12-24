@@ -107,7 +107,7 @@ Get system information and health status.
 {
   "version": "5.0.1",
   "operatingSystem": "Windows 10.0.26100",
-  "dotNetVersion": "9.0.101",
+  "dotNetVersion": "10.0.16",
   "availableFormats": ["fit", "tcx", "json"],
   "healthStatus": "Healthy"
 }
