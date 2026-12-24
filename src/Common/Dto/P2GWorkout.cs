@@ -27,6 +27,10 @@ namespace Common.Dto
 		public static bool HasClass(this Workout workout)
 			=> !string.IsNullOrWhiteSpace(workout?.Ride?.Id) && workout.Ride.Id != "00000000000000000000000000000000";
 
+		/// <summary>Includes row bootcamps, which are partly on the rower.</summary>
+		public static bool IsRowing(this Workout workout)
+			=> workout.Fitness_Discipline is FitnessDiscipline.Caesar or FitnessDiscipline.Caesar_Bootcamp;
+
 		public static WorkoutType GetWorkoutType(this Workout workout)
 		{
 			return workout.Fitness_Discipline switch

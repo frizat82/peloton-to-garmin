@@ -226,6 +226,41 @@ namespace UnitTests.PelotonTests
 			PasswordLogins(http).Should().Be(1);
 		}
 
+		[Test]
+		public async Task Authenticate_WhenRefused_WaitsBeforeTryingTheSameAccountAgain()
+		{
+			using var http = new HttpTest();
+			http.ForCallsTo("*/usernamepassword/login").RespondWith("{}", 429);
+			FakePasswordLogin(http);
+			var settings = new Settings();
+			settings.Peloton.Email = "rider@example.com";
+			settings.Peloton.Password = "not-a-real-password";
+			var settingsService = new Mock<ISettingsService>();
+			settingsService.Setup(s => s.GetSettingsAsync()).ReturnsAsync(settings);
+			var clock = new Clock();
+			var client = new PelotonAuthApiClient(settingsService.Object, clock);
+			async Task<int> LoginsAfterAnotherTry()
+			{
+				await client.Invoking(c => c.Authenticate()).Should().ThrowAsync<PelotonAuthenticationError>();
+				return PasswordLogins(http);
+			}
+
+			(await LoginsAfterAnotherTry()).Should().Be(1);
+			clock.Now += TimeSpan.FromMinutes(14);
+			(await LoginsAfterAnotherTry()).Should().Be(1);
+			clock.Now += TimeSpan.FromMinutes(1);
+			(await LoginsAfterAnotherTry()).Should().Be(2);
+
+			settings.Peloton.Password = "corrected-password";
+			(await LoginsAfterAnotherTry()).Should().Be(3, "new credentials are tried right away");
+		}
+
+		private class Clock : TimeProvider
+		{
+			public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+			public override DateTimeOffset GetUtcNow() => Now;
+		}
+
 		private class HeldBackContent(Task until, string body) : HttpContent
 		{
 			protected override async Task SerializeToStreamAsync(Stream stream, TransportContext context)

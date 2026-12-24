@@ -64,6 +64,19 @@ public class RowTargetsServiceTests
 	}
 
 	[Test]
+	public async Task ChangedPaceLevel_ReachesTheClassInProgress()
+	{
+		var (service, api, clock) = Create(RowClass());
+		await service.GetLiveTargetsAsync();
+		api.Setup(a => a.GetUserSettingsAsync()).ReturnsAsync(new PelotonUserSettings { Pace_Level = "level_1" });
+
+		service.ReloadPlan();
+		clock.Now += TimeSpan.FromSeconds(15);
+
+		(await service.GetLiveTargetsAsync()).Result.PaceLevel.Should().Be(1);
+	}
+
+	[Test]
 	public async Task LongPause_KeepsTheClass()
 	{
 		var (service, _, clock) = Create(RowClass());
@@ -129,22 +142,6 @@ public class RowTargetsServiceTests
 
 		clock.Now += TimeSpan.FromMinutes(6);
 		(await service.GetLiveTargetsAsync()).Successful.Should().BeFalse();
-	}
-
-	[Test]
-	public async Task FailedSignIn_IsNotRetriedForFifteenMinutes()
-	{
-		var (service, api, clock) = Create(RowClass());
-		api.Setup(a => a.GetWorkoutsAsync(1, 0)).ThrowsAsync(new PelotonAuthenticationError("blocked"));
-
-		(await service.GetLiveTargetsAsync()).Error.Message.Should().Be("blocked");
-		clock.Now += TimeSpan.FromMinutes(14);
-		await service.GetLiveTargetsAsync();
-		api.Verify(a => a.GetWorkoutsAsync(1, 0), Times.Once);
-
-		clock.Now += TimeSpan.FromMinutes(1);
-		await service.GetLiveTargetsAsync();
-		api.Verify(a => a.GetWorkoutsAsync(1, 0), Times.Exactly(2));
 	}
 
 	[Test]

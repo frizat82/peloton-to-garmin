@@ -60,6 +60,7 @@ public static class ApiStartupServices
 		// ROW TARGETS
 		services.AddSingleton(TimeProvider.System);
 		services.AddSingleton<IRowTargetsService, RowTargetsService>();
+		services.AddSingleton<IRowReportService, RowReportService>();
 
 		// RELEASE CHECKS
 		services.AddGitHubReleaseChecker();

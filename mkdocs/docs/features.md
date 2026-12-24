@@ -40,6 +40,13 @@ Open **Row Targets** in the P2G web UI on a second device while you take a Pelot
 1. The position in the class is estimated from its start time, so use the timing buttons if it drifts or you pause
 1. Turn off auto-lock on the second device so its screen stays on
 
+## 📊 Row Report
+
+Open **Row Report** in the P2G web UI to see how close your last 10 Peloton rowing classes were to their target paces.
+
+1. For each effort: the target, your typical split, and how much of the time you were in range, too fast or too slow
+1. Suggests another pace level when one fits your rowing clearly better, and changes it on Peloton only if you confirm
+
 ## 📈 Workout Data
 
 1. Workout Types Supported

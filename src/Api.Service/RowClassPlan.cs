@@ -6,6 +6,7 @@ namespace Api.Service;
 public static class RowClassPlan
 {
 	private const string RowSegmentType = "caesar";
+	private const string LevelPrefix = "level_";
 
 	/// <summary>Peloton marks "no slow limit" with a pace of 15:00.</summary>
 	private const int NoSlowLimitSeconds = 15 * 60;
@@ -21,6 +22,11 @@ public static class RowClassPlan
 
 		return sections.Select(s => BuildSegment(s, data!.Pace_Intensities, paceLevel)).ToList();
 	}
+
+	/// <summary>"level_6" to 6.</summary>
+	public static int? ParseLevel(string? slug) => int.TryParse(slug?.Replace(LevelPrefix, ""), out var level) ? level : null;
+
+	public static string LevelSlug(int level) => $"{LevelPrefix}{level}";
 
 	private static RowTargetSegmentDto BuildSegment(RideTargetSegment section, ICollection<PaceIntensity>? intensities, string? paceLevel)
 	{

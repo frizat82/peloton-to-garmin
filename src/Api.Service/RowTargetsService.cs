@@ -1,4 +1,5 @@
 using Api.Contract;
+using Api.Service.Helpers;
 using Common.Dto;
 using Common.Dto.Peloton;
 using Common.Observe;
@@ -14,6 +15,9 @@ public interface IRowTargetsService
 	/// The plan for the rowing class being taken right now, and roughly how far into it the user is.
 	/// </summary>
 	Task<ServiceResult<RowTargetsGetResponse>> GetLiveTargetsAsync();
+
+	/// <summary>Call after the pace level changed, so a class in progress gets its new paces.</summary>
+	void ReloadPlan();
 }
 
 public class RowTargetsService : IRowTargetsService
@@ -23,9 +27,6 @@ public class RowTargetsService : IRowTargetsService
 	// Every open page polls, so these limit how often Peloton is asked however many there are.
 	private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
 	private static readonly TimeSpan FailureInterval = TimeSpan.FromMinutes(1);
-
-	/// <summary>Peloton blocks the whole network when sign-ins keep coming, and retrying keeps the block in place.</summary>
-	private static readonly TimeSpan AuthFailureInterval = TimeSpan.FromMinutes(15);
 
 	/// <summary>How long to keep showing a class while Peloton can't be reached.</summary>
 	private static readonly TimeSpan KeepThroughFailure = TimeSpan.FromMinutes(10);
@@ -39,6 +40,7 @@ public class RowTargetsService : IRowTargetsService
 	private readonly TimeProvider _time;
 	private readonly SemaphoreSlim _lock = new(1, 1);
 
+	private volatile bool _planOutdated;
 	private LiveClass? _live;
 	private ServiceError? _error;
 	private DateTimeOffset _loadedAt = DateTimeOffset.MinValue;
@@ -70,6 +72,8 @@ public class RowTargetsService : IRowTargetsService
 		}
 	}
 
+	public void ReloadPlan() => _planOutdated = true;
+
 	private async Task RefreshAsync()
 	{
 		try
@@ -82,15 +86,8 @@ public class RowTargetsService : IRowTargetsService
 		catch (Exception e)
 		{
 			_logger.Error(e, "Failed to look up the current Peloton class.");
-			var signInFailed = e is PelotonAuthenticationError;
-			_error = new ServiceError
-			{
-				Exception = e,
-				// Peloton throws ArgumentException when no email or password is configured.
-				IsServerException = !(signInFailed || e is ArgumentException),
-				Message = signInFailed || e is ArgumentException ? e.Message : "Failed to look up your current class on Peloton. See logs for more details.",
-			};
-			_refreshAt = _time.GetUtcNow() + (signInFailed ? AuthFailureInterval : FailureInterval);
+			_error = PelotonErrors.ToServiceError(e, "Failed to look up your current class on Peloton.");
+			_refreshAt = _time.GetUtcNow() + FailureInterval;
 		}
 	}
 
@@ -101,20 +98,21 @@ public class RowTargetsService : IRowTargetsService
 		if (workout?.Status != InProgress || _time.GetUtcNow() - StartTime(workout) > AbandonedAfter)
 			return null;
 
-		// The plan doesn't change during a class, so it is only loaded once.
-		if (workout.Id == current?.Workout.Id)
+		// The plan only changes during a class when the user changes their pace level, so it is loaded once.
+		if (workout.Id == current?.Workout.Id && !_planOutdated)
 			return current;
 
-		if (!workout.HasClass() || !IsRowing(workout.Fitness_Discipline))
+		if (!workout.HasClass() || !workout.IsRowing())
 			return new LiveClass(workout, null, new List<RowTargetSegmentDto>());
 
+		_planOutdated = false;
 		var settingsTask = _pelotonApi.GetUserSettingsAsync();
 		var targetsTask = _pelotonApi.GetClassTargetsAsync(workout.Ride.Id);
 		await Task.WhenAll(settingsTask, targetsTask);
 
 		var paceLevel = (await settingsTask)?.Pace_Level;
 		var plan = RowClassPlan.Build((await targetsTask)?.Target_Metrics_Data, paceLevel);
-		return new LiveClass(workout, int.TryParse(paceLevel?.Replace("level_", ""), out var level) ? level : null, plan);
+		return new LiveClass(workout, RowClassPlan.ParseLevel(paceLevel), plan);
 	}
 
 	private RowTargetsGetResponse Map(LiveClass? live)
@@ -145,9 +143,6 @@ public class RowTargetsService : IRowTargetsService
 	}
 
 	private static DateTimeOffset StartTime(Workout workout) => DateTimeOffset.FromUnixTimeSeconds(workout.Start_Time);
-
-	private static bool IsRowing(FitnessDiscipline discipline)
-		=> discipline is FitnessDiscipline.Caesar or FitnessDiscipline.Caesar_Bootcamp;
 
 	private record LiveClass(Workout Workout, int? PaceLevel, List<RowTargetSegmentDto> Plan);
 }
