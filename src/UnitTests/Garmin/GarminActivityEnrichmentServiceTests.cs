@@ -233,7 +233,7 @@ namespace UnitTests.Garmin
 		}
 
 		[Test]
-		public async Task EnrichAsync_When_SearchThrows_Continues_And_Returns_EmptyList()
+		public async Task EnrichAsync_When_SearchThrows_Should_MarkTheWorkoutAsNotChecked()
 		{
 			var mocker = new AutoMocker();
 			var service = mocker.CreateInstance<GarminActivityEnrichmentService>();
@@ -247,7 +247,7 @@ namespace UnitTests.Garmin
 
 			var result = await service.EnrichAsync(new[] { BuildWorkout() });
 
-			result.Should().BeEmpty();
+			result.Should().ContainSingle().Which.Should().Match<GarminEnrichmentResult>(r => r.SearchFailed && !r.HasMatch);
 			mocker.GetMock<IGarminMergeDb>().Verify(db => db.SaveAsync(It.IsAny<GarminMergeRecord>()), Times.Never);
 		}
 

@@ -270,6 +270,8 @@ else if (_previewItems != null)
 			if (result.SyncSuccess)
 			{
 				_lastSyncMergeResults = result.MergeResults?.Any() == true ? result.MergeResults : null;
+				foreach (var title in result.EmptyWorkouts)
+					_toaster.AddWarning($"Not uploaded, because Peloton recorded no rowing data: {title}");
 				if (result.Errors is null || !result.Errors.Any())
 					_toaster.AddInformation("Successfully synced selected workouts.");
 				else

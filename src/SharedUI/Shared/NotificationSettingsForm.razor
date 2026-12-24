@@ -86,6 +86,10 @@
 
 		_toaster.Clear();
 
+		// The environment's value wins anyway, and one the API rejects would block saving the rest.
+		if (quietDaysFromEnvironment)
+			request.NotifyAfterQuietDays = null;
+
 		try
 		{
 			Show(await _apiClient.SettingsNotificationsPostAsync(request));

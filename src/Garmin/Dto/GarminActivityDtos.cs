@@ -141,6 +141,9 @@ public class GarminEnrichmentResult
 	public MergeStatus MergeStatus { get; set; } = MergeStatus.Success;
 	public string? StatusDetail { get; set; }
 
+	/// <summary>Garmin could not be searched, so whether a matching activity exists is unknown.</summary>
+	public bool SearchFailed { get; set; }
+
 	/// <summary>
 	/// Whether the next sync should merge again. Only when Garmin could not be reached and nothing was changed there.
 	/// Once the watch activity has been deleted, another try could delete the restored one again, or put a

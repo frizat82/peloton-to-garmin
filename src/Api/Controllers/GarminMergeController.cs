@@ -200,6 +200,11 @@ public class GarminMergeController : Controller
 				return Ok(new GarminMergePostResponse { Success = true, Message = "Workout merged into existing Garmin activity." });
 			}
 
+			if (syncResult.EmptyWorkouts.Count > 0)
+				return Ok(new GarminMergePostResponse { Success = false, Message = "No matching Garmin activity found. Nothing was uploaded, because Peloton recorded no rowing data." });
+			if (syncResult.Errors.Count > 0)
+				return Ok(new GarminMergePostResponse { Success = false, Message = syncResult.Errors.First().Message });
+
 			return Ok(new GarminMergePostResponse { Success = true, Message = "No matching Garmin activity found. Workout uploaded as new activity." });
 		}
 		catch (Exception e)

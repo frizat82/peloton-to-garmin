@@ -218,6 +218,9 @@
 				}
 			}
 
+			foreach (var title in syncResponse?.EmptyWorkouts ?? Array.Empty<string>())
+				_toaster.AddWarning($"Not uploaded, because Peloton recorded no rowing data: {title}");
+
 			if (syncResponse?.SyncSuccess ?? false)
 				_toaster.AddInformation("Success! Synced today's workouts.");
 		}

@@ -182,6 +182,7 @@ public class BackgroundSyncJobTests
 
 	[TestCase(6, 5, null, true, 1, TestName = "Quiet_Warns_AfterTheConfiguredDays")]
 	[TestCase(4, 5, null, true, 0, TestName = "Quiet_DoesNotWarn_BeforeTheConfiguredDays")]
+	[TestCase(60, int.MaxValue, null, true, 0, TestName = "Quiet_CopesWithAHugeNumberOfDays")]
 	[TestCase(60, 0, null, true, 0, TestName = "Quiet_DoesNotWarn_WhenTurnedOff")]
 	[TestCase(6, 5, 1, true, 0, TestName = "Quiet_DoesNotWarn_TwiceForTheSameBreak")]
 	[TestCase(6, 5, 30, true, 1, TestName = "Quiet_Warns_AgainForANewBreak")]

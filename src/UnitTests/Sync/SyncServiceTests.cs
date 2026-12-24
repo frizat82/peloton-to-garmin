@@ -686,6 +686,37 @@ namespace UnitTests.Sync
 			}
 		}
 
+		[Test]
+		public async Task SyncAsync_When_GarminCannotBeSearched_Should_KeepAnEmptyRowForLater([Values] bool throws)
+		{
+			var (service, mocker, synced) = BuildSync();
+			mocker.GetMock<IPelotonService>().Setup(x => x.GetWorkoutDetailsAsync(It.IsAny<ICollection<Workout>>()))
+				.ReturnsAsync(new[] { Row("empty", 0), Row("real", 6512) });
+			var enrich = mocker.GetMock<IGarminActivityEnrichmentService>().Setup(e => e.EnrichAsync(It.IsAny<IEnumerable<P2GWorkout>>()));
+			if (throws)
+				enrich.ThrowsAsync(new Exception("Garmin down"));
+			else
+				enrich.ReturnsAsync(new List<GarminEnrichmentResult> { new() { PelotonWorkoutId = "empty", SearchFailed = true }, new() { PelotonWorkoutId = "real", SearchFailed = true } });
+
+			var response = await service.SyncAsync(new[] { "empty", "real" });
+
+			synced.Should().Equal("real");
+			response.SyncedWorkouts.Select(w => w.Title).Should().Equal("real class");
+			response.MergeResults.Should().BeEmpty();
+			response.EmptyWorkouts.Should().BeEmpty();
+			response.Errors.Should().ContainSingle().Which.Message.Should().Contain("empty class");
+		}
+
+		[Test]
+		public async Task SyncAsync_When_MergeFailsForGood_Should_NotListItAsSynced()
+		{
+			var (service, mocker, _) = BuildSync("a");
+			mocker.GetMock<IGarminActivityEnrichmentService>().Setup(e => e.EnrichAsync(It.IsAny<IEnumerable<P2GWorkout>>()))
+				.ReturnsAsync(new List<GarminEnrichmentResult> { new() { PelotonWorkoutId = "a", HasMatch = true, MergeStatus = MergeStatus.NotMerged } });
+
+			(await service.SyncAsync(new[] { "a" })).SyncedWorkouts.Should().BeEmpty();
+		}
+
 		/// <summary>A sync where Peloton returns the given workouts and they all convert. Synced collects the IDs marked as synced.</summary>
 		private static (SyncService Service, AutoMocker Mocker, List<string> Synced) BuildSync(params string[] workoutIds)
 		{

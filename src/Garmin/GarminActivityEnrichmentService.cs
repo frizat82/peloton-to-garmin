@@ -22,7 +22,7 @@ public interface IGarminActivityEnrichmentService
 {
 	/// <summary>
 	/// Attempts to match each workout to an existing Garmin activity and enrich it with Peloton stats.
-	/// Returns enrichment results for each successfully merged workout.
+	/// Returns a result for each workout that matched, and one marked SearchFailed for each that could not be looked up.
 	/// </summary>
 	Task<ICollection<GarminEnrichmentResult>> EnrichAsync(IEnumerable<P2GWorkout> workouts);
 
@@ -130,9 +130,12 @@ public class GarminActivityEnrichmentService : IGarminActivityEnrichmentService
 			catch (Exception e)
 			{
 				_logger.Error(e, "Failed to search Garmin activities for date {Date}. {Message}", dateGroup.Key, e.Message);
-				if (dryRun)
-					foreach (var w in dateGroup)
-						results.Add(NoMatchResult(w.Workout));
+				foreach (var w in dateGroup)
+				{
+					var result = NoMatchResult(w.Workout);
+					result.SearchFailed = true;
+					results.Add(result);
+				}
 				continue;
 			}
 
