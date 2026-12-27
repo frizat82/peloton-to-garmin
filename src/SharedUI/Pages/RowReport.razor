@@ -80,6 +80,10 @@ else
                             </tbody>
                         </table>
                     </div>
+                    @if (row.SecondsBehind is { } behind && behind != 0)
+                    {
+                        <p class="text-muted small mt-2 mb-0">Lined up with your rowing: the class ran about @Math.Abs(behind) seconds @(behind > 0 ? "later" : "earlier") than the Row Targets page expects.</p>
+                    }
                 }
             </BodyTemplate>
         </HxCard>
