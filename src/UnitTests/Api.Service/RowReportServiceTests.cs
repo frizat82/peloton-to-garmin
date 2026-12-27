@@ -113,6 +113,67 @@ public class RowReportServiceTests
 		(await service.GetReportAsync()).Result.Rows.Single().Efforts.Single().TooSlowSeconds.Should().Be(0);
 	}
 
+	/// <summary>A real class: when each section starts, and its effort from Recovery (0) to Challenging (3).</summary>
+	private static readonly (int Start, int Effort)[] IntervalSections =
+	{
+		(60, 1), (415, 2), (522, 1), (594, 2), (678, 1), (742, 2), (818, 1), (888, 2), (1081, 0), (1141, 3), (1163, 1), (1200, 3), (1222, 1), (1259, 3), (1279, 1), (1337, 2),
+		(1430, 1), (1490, 2), (1549, 1), (1626, 2), (1745, 1), (1800, 3), (1830, 1), (1867, 3), (1918, 1), (1955, 2), (1977, 1), (1983, 3), (2015, 1), (2091, 3), (2144, 1), (2189, 2),
+		(2210, 3), (2266, 0), (2343, 2), (2376, 3), (2395, 1), (2434, 2), (2484, 3), (2511, 0), (2597, 2), (2654, 3), (2701, 0), (2762, 0),
+	};
+
+	private static RideTargets IntervalClass()
+	{
+		PaceIntensity Intensity(int value, string name, decimal fast, decimal slow) => new()
+		{
+			Value = value, Display_Name = name,
+			Pace_Levels = new[] { new PaceLevel { Slug = "level_5", Fast_Pace = fast + 0.05m, Slow_Pace = slow + 0.05m }, new PaceLevel { Slug = "level_6", Fast_Pace = fast, Slow_Pace = slow } },
+		};
+		return new RideTargets
+		{
+			Target_Metrics_Data = new RideTargetMetricsData
+			{
+				Target_Metrics = IntervalSections.Zip(IntervalSections.Skip(1), (section, next) => new RideTargetSegment
+				{
+					Segment_Type = "caesar",
+					Offsets = new RideTargetOffsets { Start = section.Start, End = next.Start - 1 },
+					Metrics = new[] { new RideTargetMetric { Name = "stroke_rate", Lower = 18 + 2 * section.Effort, Upper = 22 + 2 * section.Effort }, new RideTargetMetric { Name = "pace_intensity", Lower = section.Effort, Upper = section.Effort } },
+				}).ToArray(),
+				Pace_Intensities = new[] { Intensity(0, "Recovery", 2.50m, 15.00m), Intensity(1, "Easy", 2.24m, 2.50m), Intensity(2, "Moderate", 2.15m, 2.24m), Intensity(3, "Challenging", 2.03m, 2.15m) },
+			},
+		};
+	}
+
+	[TestCase(0)]
+	[TestCase(25)]
+	[TestCase(-20)]
+	[TestCase(60)]
+	[TestCase(100)]
+	public async Task ClassThatRunsLate_IsLinedUpByWhenTheUserSpedUp(int secondsBehind)
+	{
+		// Someone who rows each effort at about its pace, unevenly, and takes 4 seconds to react.
+		var random = new Random(1);
+		var efforts = Enumerable.Range(0, 2700).Select(i => IntervalSections.LastOrDefault(s => s.Start <= i + 60 - secondsBehind - 4, IntervalSections[0]).Effort).ToList();
+		var paces = efforts.Select(e => (double?)(new[] { 180, 157, 139, 129 }[e] + random.Next(-6, 7))).ToList();
+		var rates = efforts.Select(e => (double?)(20 + 2 * e + random.Next(-2, 3))).ToList();
+		var (service, api) = Create(1, Samples(paces, rates));
+		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(IntervalClass());
+
+		var row = (await service.GetReportAsync()).Result.Rows.Single();
+
+		row.SecondsBehind.Should().BeCloseTo(secondsBehind, 5);
+		row.Efforts.Single(e => e.Effort == "Challenging").MedianPaceSeconds.Should().BeCloseTo(129, 3);
+	}
+
+	[Test]
+	public async Task RowThatIgnoresThePlan_KeepsTheUsualStart()
+	{
+		var random = new Random(1);
+		var (service, api) = Create(1, Samples(Enumerable.Range(0, 2700).Select(_ => (double?)random.Next(130, 170)), Enumerable.Range(0, 2700).Select(_ => (double?)random.Next(18, 28))));
+		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(IntervalClass());
+
+		(await service.GetReportAsync()).Result.Rows.Single().SecondsBehind.Should().BeOneOf(0, 60);
+	}
+
 	[Test]
 	public async Task FinishedClasses_AreLoadedOnce_AndOneFailureOnlyLosesThatClass()
 	{

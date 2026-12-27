@@ -32,6 +32,8 @@ public record RowReport
 	public DateTimeOffset StartTime { get; init; }
 	/// <summary>Easiest first.</summary>
 	public ICollection<RowEffortReport> Efforts { get; init; } = Array.Empty<RowEffortReport>();
+	/// <summary>How much later (or earlier, when negative) the class ran than the live row targets assume.</summary>
+	public int SecondsBehind { get; init; }
 }
 
 /// <summary>Paces are seconds per 500m. Only counts time spent rowing.</summary>

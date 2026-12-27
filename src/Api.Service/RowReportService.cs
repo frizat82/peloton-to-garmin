@@ -87,6 +87,7 @@ public class RowReportService : IRowReportService
 						ClassTitle = WorkoutHelper.GetDisplayTitle(r.Workout) ?? r.Workout.Title,
 						StartTime = DateTimeOffset.FromUnixTimeSeconds(r.Workout.Start_Time),
 						Efforts = r.Class.ReportAt(slug),
+						SecondsBehind = r.Class.SecondsBehind,
 					}).ToList(),
 					FailedRows = failed.Count,
 				},
