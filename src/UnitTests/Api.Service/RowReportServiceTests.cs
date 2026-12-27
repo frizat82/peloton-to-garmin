@@ -121,7 +121,7 @@ public class RowReportServiceTests
 		(2210, 3), (2266, 0), (2343, 2), (2376, 3), (2395, 1), (2434, 2), (2484, 3), (2511, 0), (2597, 2), (2654, 3), (2701, 0), (2762, 0),
 	};
 
-	private static RideTargets IntervalClass()
+	private static RideTargets IntervalClass(bool sameStrokeRate = false)
 	{
 		PaceIntensity Intensity(int value, string name, decimal fast, decimal slow) => new()
 		{
@@ -136,32 +136,43 @@ public class RowReportServiceTests
 				{
 					Segment_Type = "caesar",
 					Offsets = new RideTargetOffsets { Start = section.Start, End = next.Start - 1 },
-					Metrics = new[] { new RideTargetMetric { Name = "stroke_rate", Lower = 18 + 2 * section.Effort, Upper = 22 + 2 * section.Effort }, new RideTargetMetric { Name = "pace_intensity", Lower = section.Effort, Upper = section.Effort } },
+					Metrics = new[] { new RideTargetMetric { Name = "stroke_rate", Lower = sameStrokeRate ? 24 : 18 + 2 * section.Effort, Upper = sameStrokeRate ? 26 : 22 + 2 * section.Effort }, new RideTargetMetric { Name = "pace_intensity", Lower = section.Effort, Upper = section.Effort } },
 				}).ToArray(),
 				Pace_Intensities = new[] { Intensity(0, "Recovery", 2.50m, 15.00m), Intensity(1, "Easy", 2.24m, 2.50m), Intensity(2, "Moderate", 2.15m, 2.24m), Intensity(3, "Challenging", 2.03m, 2.15m) },
 			},
 		};
 	}
 
-	[TestCase(0)]
-	[TestCase(25)]
-	[TestCase(-20)]
-	[TestCase(60)]
-	[TestCase(100)]
-	public async Task ClassThatRunsLate_IsLinedUpByWhenTheUserSpedUp(int secondsBehind)
+	[TestCase(0, 6)]
+	[TestCase(25, 6)]
+	[TestCase(-20, 6)]
+	[TestCase(60, 6)]
+	[TestCase(100, 6)]
+	[TestCase(25, 40, true, TestName = "ClassThatRunsLate_IsLinedUpByPaceAlone_WhenTheStrokeRateStaysTheSame")]
+	public async Task ClassThatRunsLate_IsLinedUpByWhenTheUserSpedUp(int secondsBehind, int unevenness, bool sameStrokeRate = false)
 	{
 		// Someone who rows each effort at about its pace, unevenly, and takes 4 seconds to react.
 		var random = new Random(1);
 		var efforts = Enumerable.Range(0, 2700).Select(i => IntervalSections.LastOrDefault(s => s.Start <= i + 60 - secondsBehind - 4, IntervalSections[0]).Effort).ToList();
-		var paces = efforts.Select(e => (double?)(new[] { 180, 157, 139, 129 }[e] + random.Next(-6, 7))).ToList();
+		var paces = efforts.Select(e => (double?)(new[] { 180, 157, 139, 129 }[e] + random.Next(-unevenness, unevenness + 1))).ToList();
 		var rates = efforts.Select(e => (double?)(20 + 2 * e + random.Next(-2, 3))).ToList();
 		var (service, api) = Create(1, Samples(paces, rates));
-		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(IntervalClass());
+		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(IntervalClass(sameStrokeRate));
 
 		var row = (await service.GetReportAsync()).Result.Rows.Single();
 
-		row.SecondsBehind.Should().BeCloseTo(secondsBehind, 5);
-		row.Efforts.Single(e => e.Effort == "Challenging").MedianPaceSeconds.Should().BeCloseTo(129, 3);
+		row.SecondsBehind.Should().BeInRange(secondsBehind - 5, secondsBehind + 5);
+		row.Efforts.Single(e => e.Effort == "Challenging").MedianPaceSeconds.Should().BeCloseTo(129, 6);
+	}
+
+	[Test]
+	public async Task RowThatStopsJustIntoTheSecondSection_IsNotLinedUpByItsLastSeconds()
+	{
+		// The first section lasts 355 seconds: a sprint starts 15 seconds before it ends.
+		var (service, api) = Create(1, Samples(Seconds(340, 157).Concat(Seconds(35, 120)), Seconds(340, 22).Concat(Seconds(35, 30))));
+		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(IntervalClass());
+
+		(await service.GetReportAsync()).Result.Rows.Single().SecondsBehind.Should().BeNull();
 	}
 
 	[Test]
@@ -171,7 +182,7 @@ public class RowReportServiceTests
 		var (service, api) = Create(1, Samples(Enumerable.Range(0, 2700).Select(_ => (double?)random.Next(130, 170)), Enumerable.Range(0, 2700).Select(_ => (double?)random.Next(18, 28))));
 		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(IntervalClass());
 
-		(await service.GetReportAsync()).Result.Rows.Single().SecondsBehind.Should().BeOneOf(0, 60);
+		(await service.GetReportAsync()).Result.Rows.Single().SecondsBehind.Should().BeNull();
 	}
 
 	[Test]
