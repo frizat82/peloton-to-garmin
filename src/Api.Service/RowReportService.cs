@@ -34,45 +34,31 @@ public class RowReportService : IRowReportService
 
 	private static readonly ILogger _logger = LogContext.ForClass<RowReportService>();
 
-	/// <summary>Peloton can list a workout as complete before all of its data is there.</summary>
-	private static readonly TimeSpan DataSettlesAfter = TimeSpan.FromHours(1);
-
 	private readonly IPelotonApi _pelotonApi;
 	private readonly IRowTargetsService _rowTargets;
-	private readonly TimeProvider _time;
+	private readonly RowHistory _history;
 
-	/// <summary>Finished classes don't change. A null result means the class has nothing to report on.</summary>
-	private readonly ConcurrentDictionary<string, RowClassResult?> _results = new();
-
-	public RowReportService(IPelotonApi pelotonApi, IRowTargetsService rowTargets, TimeProvider time)
+	public RowReportService(IPelotonApi pelotonApi, IRowTargetsService rowTargets, RowHistory history)
 	{
 		_rowTargets = rowTargets;
 		_pelotonApi = pelotonApi;
-		_time = time;
+		_history = history;
 	}
 
 	public async Task<ServiceResult<RowReportGetResponse>> GetReportAsync()
 	{
 		try
 		{
-			var workouts = await _pelotonApi.GetWorkoutsAsync(pageSize: 50, page: 0);
-			var rows = workouts?.data?
-				.Where(w => w.Status == "COMPLETE" && w.HasClass() && w.IsRowing())
-				.Take(MaxRows)
-				.ToList() ?? new List<Workout>();
-
 			var levelTask = _pelotonApi.GetUserSettingsAsync();
-			var resultTasks = rows.Select(async w => (Workout: w, Result: await GetResultAsync(w))).ToList();
+			var loadedTask = _history.GetLastAsync(MaxRows);
+			await Task.WhenAll(levelTask, loadedTask);
 			var slug = (await levelTask)?.Pace_Level;
-			var loaded = await Task.WhenAll(resultTasks);
-			var failed = loaded.Where(r => r.Result.Error is not null).ToList();
-			if (failed.Count > 0 && failed.Count == loaded.Length)
-				return Failed<RowReportGetResponse>(failed[0].Result.Error!, LoadFailed);
+			var loaded = await loadedTask;
+			var failed = loaded.Where(r => r.Error is not null).ToList();
+			if (failed.Count > 0 && failed.Count == loaded.Count)
+				return Failed<RowReportGetResponse>(failed[0].Error!, LoadFailed);
 
-			var results = loaded.Where(r => r.Result.Class is not null).Select(r => (r.Workout, Class: r.Result.Class!)).ToList();
-
-			foreach (var old in _results.Keys.Except(rows.Select(w => w.Id)))
-				_results.TryRemove(old, out _);
+			var results = loaded.Where(r => r.Class is not null).Select(r => (r.Workout, Class: r.Class!)).ToList();
 
 			var level = RowClassPlan.ParseLevel(slug);
 			return new ServiceResult<RowReportGetResponse>
@@ -113,29 +99,6 @@ public class RowReportService : IRowReportService
 		catch (Exception e)
 		{
 			return Failed<bool>(e, "Failed to change your pace level on Peloton.");
-		}
-	}
-
-	private async Task<(RowClassResult? Class, Exception? Error)> GetResultAsync(Workout workout)
-	{
-		if (_results.TryGetValue(workout.Id, out var known))
-			return (known, null);
-
-		try
-		{
-			var targetsTask = _pelotonApi.GetClassTargetsAsync(workout.Ride.Id);
-			var samplesTask = _pelotonApi.GetWorkoutSamplesByIdAsync(workout.Id);
-			await Task.WhenAll(targetsTask, samplesTask);
-
-			var result = RowClassResult.Create((await targetsTask)?.Target_Metrics_Data, await samplesTask);
-			if (_time.GetUtcNow() - DateTimeOffset.FromUnixTimeSeconds(workout.End_Time ?? workout.Start_Time) > DataSettlesAfter)
-				_results[workout.Id] = result;
-			return (result, null);
-		}
-		catch (Exception e) when (e is not PelotonAuthenticationError)
-		{
-			_logger.Warning(e, "Failed to load rowing class {WorkoutId}, leaving it out of the report.", workout.Id);
-			return (null, e);
 		}
 	}
 

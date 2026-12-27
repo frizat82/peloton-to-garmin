@@ -68,7 +68,7 @@ public class RowReportServiceTests
 		api.Setup(a => a.GetUserSettingsAsync()).ReturnsAsync(new PelotonUserSettings { Pace_Level = "level_6" });
 		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(ModerateClass());
 		api.Setup(a => a.GetWorkoutSamplesByIdAsync(It.IsAny<string>())).ReturnsAsync(samples);
-		return (new RowReportService(api.Object, targets.Object, clock ?? new Clock()), api);
+		return (new RowReportService(api.Object, targets.Object, new RowHistory(api.Object, clock ?? new Clock())), api);
 	}
 
 	[Test]
@@ -128,9 +128,9 @@ public class RowReportServiceTests
 		.Append((1140, 0)).ToArray();
 
 	/// <summary>Someone who rows each effort at about its pace, unevenly, and takes a few seconds to react.</summary>
-	internal static WorkoutSamples RowedSamples((int Start, int Effort)[] sections, int seconds, int secondsBehind, int unevenness = 6, int reaction = 4)
+	internal static WorkoutSamples RowedSamples((int Start, int Effort)[] sections, int seconds, int secondsBehind, int unevenness = 6, int reaction = 4, int seed = 1)
 	{
-		var random = new Random(1);
+		var random = new Random(seed);
 		var efforts = Enumerable.Range(0, seconds).Select(i => sections.LastOrDefault(s => s.Start <= i + 60 - secondsBehind - reaction, sections[0]).Effort).ToList();
 		return Samples(
 			efforts.Select(e => (double?)(new[] { 180, 157, 139, 129 }[e] + random.Next(-unevenness, unevenness + 1))).ToList(),

@@ -18,11 +18,17 @@ public class RowClassResult
 	/// <summary>How much better than the usual start another one must match.</summary>
 	private const double MinGain = 0.05;
 
+	/// <summary>Less than a round of short intervals, so it can't mix up two rounds.</summary>
+	private const int NearbySeconds = 12;
+
+	/// <summary>Matches this close to each other are equally good.</summary>
+	private const double SameMatch = 0.01;
+
 	/// <summary>Sections the user must have rowed in: with fewer, a single sprint could pass for following the plan.</summary>
 	private const int MinSections = 4;
 
 	/// <summary>
-	/// How much worse a match counts per second away from the expected start. Repeating intervals match almost as well
+	/// How much worse a match counts per second away from the expected start, when there is one. Repeating intervals match almost as well
 	/// when shifted by a whole round, so the nearest one should win.
 	/// </summary>
 	private const double DistancePenalty = 0.001;
@@ -65,6 +71,9 @@ public class RowClassResult
 		return new RowClassResult(targets!, paces, strokeRates, intro, () => FindClassOffset(plan, strokeRates, paces, intro - expectedSecondsBehind));
 	}
 
+	/// <summary>How much of the workout Peloton has numbers for.</summary>
+	public int RecordedSeconds => _paces.Length;
+
 	/// <summary>What the user is doing at the end of the recording. Null when not rowing.</summary>
 	public (int PaceSeconds, int? StrokeRate, int WorkoutSecond)? Latest
 		=> _paces[^1] is { } pace ? ((int)pace, (int?)_strokeRates?.ElementAtOrDefault(_paces.Length - 1), _paces.Length - 1) : null;
@@ -102,15 +111,24 @@ public class RowClassResult
 		var afterIntro = plan[0].Start;
 		var usual = expected ?? (StrokeRateFit(0) > StrokeRateFit(afterIntro) ? 0 : afterIntro);
 
-		var best = Enumerable.Range(-SearchSeconds, afterIntro + 2 * SearchSeconds + 1)
+		var penalty = expected is null ? 0 : DistancePenalty;
+		var matches = Enumerable.Range(-SearchSeconds, afterIntro + 2 * SearchSeconds + 1)
 			.Select(offset => (Offset: offset, Match: Match(offset)))
-			.OrderByDescending(c => c.Match - DistancePenalty * Math.Abs(c.Offset - usual))
+			.Where(c => c.Match >= MinMatch)
+			.OrderByDescending(c => c.Match - penalty * Math.Abs(c.Offset - usual))
 			.ThenBy(c => Math.Abs(c.Offset - usual))
-			.First();
-		if (best.Match < MinMatch)
+			.ToList();
+		if (matches.Count == 0)
 			return (usual, false);
 
-		return (best.Match - Match(usual) >= MinGain ? best.Offset : usual, true);
+		// Without an expected start, the usual one is as good a guess as a slightly better match.
+		if (expected is null && matches[0].Match - Match(usual) < MinGain)
+			return (usual, true);
+
+		// The seconds around the best one match about as well, so take the middle of those.
+		var nearby = matches.Where(c => Math.Abs(c.Offset - matches[0].Offset) <= NearbySeconds).ToList();
+		var top = nearby.Max(c => c.Match);
+		return ((int)Math.Round(nearby.Where(c => c.Match >= top - SameMatch).Average(c => c.Offset)), true);
 
 		int StrokeRateFit(int offset) => strokeRates is null
 			? 0

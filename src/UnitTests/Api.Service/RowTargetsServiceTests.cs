@@ -29,7 +29,7 @@ public class RowTargetsServiceTests
 		api.Setup(a => a.GetUserSettingsAsync()).ReturnsAsync(new PelotonUserSettings { Pace_Level = "level_6" });
 		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(RowClassPlanTests.Ride);
 		var clock = new Clock();
-		return (new RowTargetsService(api.Object, clock), api, clock);
+		return (new RowTargetsService(api.Object, clock, new RowHistory(api.Object, clock)), api, clock);
 	}
 
 	private static Workout RowClass(string status = "IN_PROGRESS", FitnessDiscipline discipline = FitnessDiscipline.Caesar) => new()
@@ -127,6 +127,73 @@ public class RowTargetsServiceTests
 
 		live = await RowUntil(service, api, clock, 160, _ => RowReportServiceTests.RowedSamples(RowReportServiceTests.IntervalSections, 101, 0));
 		live.Latest.Should().BeNull();
+	}
+
+	[Test]
+	public async Task OnePastClassThatFailsToLoad_DoesNotLoseTheUsualDelay()
+	{
+		var (service, api, _) = Create(RowClass());
+		SetUpPastClasses(api, 25, 25, 25);
+		api.Setup(a => a.GetWorkoutSamplesByIdAsync("past1")).ThrowsAsync(new Exception("boom"));
+
+		(await service.GetLiveTargetsAsync()).Result.SecondsBehind.Should().BeInRange(21, 29);
+	}
+
+	[Test]
+	public async Task SlowLookupOfPastClasses_DoesNotHoldUpTheTargets()
+	{
+		var (service, api, _) = Create(RowClass());
+		SetUpPastClasses(api, 25, 25);
+		var past = new TaskCompletionSource<PagedPelotonResponse<Workout>>();
+		var classes = await api.Object.GetWorkoutsAsync(50, 0);
+		api.Setup(a => a.GetWorkoutsAsync(50, 0)).Returns(past.Task);
+
+		var live = (await service.GetLiveTargetsAsync()).Result;
+		(live.Status, live.SecondsBehind).Should().Be((RowTargetsStatus.Active, 0));
+
+		past.SetResult(classes);
+		await Task.Yield();
+		Assert.That(async () => (await service.GetLiveTargetsAsync()).Result.SecondsBehind, Is.InRange(21, 29).After(5000, 50));
+	}
+
+	[Test]
+	public async Task WrongStartingDelay_IsCorrected_EvenWhenItIsClose()
+	{
+		var (service, api, clock) = Create(RowClass());
+		SetUpPastClasses(api, 18, 18);
+		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(RowReportServiceTests.IntervalClass(sections: RowReportServiceTests.BurstSections));
+
+		var live = await RowUntil(service, api, clock, 900, s => RowReportServiceTests.RowedSamples(RowReportServiceTests.BurstSections, Math.Max(0, s - 15), 25, reaction: 2));
+
+		live.SecondsBehind.Should().BeInRange(21, 29);
+	}
+
+	[Test]
+	public async Task NumbersThatFallFarBehind_AreNotUsedToLineUp()
+	{
+		var (service, api, clock) = Create(RowClass());
+		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(RowReportServiceTests.IntervalClass(sections: RowReportServiceTests.BurstSections));
+		WorkoutSamples Rowed(int seconds) => RowReportServiceTests.RowedSamples(RowReportServiceTests.BurstSections, seconds, 0);
+
+		(await RowUntil(service, api, clock, 600, Rowed)).LinedUp.Should().BeTrue();
+
+		// A pause of a minute, which Peloton leaves out.
+		var live = await RowUntil(service, api, clock, 700, s => Rowed(s - 60));
+		(live.LinedUp, live.Latest).Should().Be((false, null));
+	}
+
+	[Test]
+	public async Task ChangedPaceLevel_KeepsTheTiming()
+	{
+		var (service, api, clock) = Create(RowClass());
+		SetUpPastClasses(api, 25, 25);
+		var before = (await service.GetLiveTargetsAsync()).Result.SecondsBehind;
+
+		service.ReloadPlan();
+		clock.Now += TimeSpan.FromSeconds(15);
+
+		(await service.GetLiveTargetsAsync()).Result.SecondsBehind.Should().Be(before).And.NotBe(0);
+		api.Verify(a => a.GetClassTargetsAsync("ride1"), Times.Once, "the plan doesn't depend on the level");
 	}
 
 	[Test]

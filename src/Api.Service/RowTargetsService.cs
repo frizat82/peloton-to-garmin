@@ -38,13 +38,15 @@ public class RowTargetsService : IRowTargetsService
 	/// <summary>Numbers older than this say nothing about how the user is rowing now.</summary>
 	private static readonly TimeSpan LatestMaxAge = TimeSpan.FromSeconds(45);
 
+	private static readonly TimeSpan FirstLineUpInterval = TimeSpan.FromSeconds(20);
 	private static readonly TimeSpan LineUpInterval = TimeSpan.FromMinutes(1);
+	private static readonly TimeSpan FollowTimeout = TimeSpan.FromSeconds(5);
 
 	/// <summary>
-	/// Once lined up, only move for a clear difference. The user follows these targets with a small delay, so chasing
-	/// every second would push them later and later.
+	/// Only move for a clear difference. The user follows these targets with a small delay, so chasing every second
+	/// could push them later and later.
 	/// </summary>
-	private const int MinCorrectionSeconds = 8;
+	private const int MinCorrectionSeconds = 4;
 
 	/// <summary>Past classes to learn the usual delay from, and how closely they must agree.</summary>
 	private const int PastClasses = 4;
@@ -54,6 +56,7 @@ public class RowTargetsService : IRowTargetsService
 
 	private readonly IPelotonApi _pelotonApi;
 	private readonly TimeProvider _time;
+	private readonly RowHistory _history;
 	private readonly SemaphoreSlim _lock = new(1, 1);
 
 	private volatile bool _planOutdated;
@@ -62,10 +65,11 @@ public class RowTargetsService : IRowTargetsService
 	private DateTimeOffset _loadedAt = DateTimeOffset.MinValue;
 	private DateTimeOffset _refreshAt = DateTimeOffset.MinValue;
 
-	public RowTargetsService(IPelotonApi pelotonApi, TimeProvider time)
+	public RowTargetsService(IPelotonApi pelotonApi, TimeProvider time, RowHistory history)
 	{
 		_pelotonApi = pelotonApi;
 		_time = time;
+		_history = history;
 	}
 
 	public async Task<ServiceResult<RowTargetsGetResponse>> GetLiveTargetsAsync()
@@ -79,6 +83,12 @@ public class RowTargetsService : IRowTargetsService
 			// A class already loaded survives a brief failure.
 			if (_error is not null && (_live is null || _time.GetUtcNow() - _loadedAt > KeepThroughFailure))
 				return new ServiceResult<RowTargetsGetResponse> { Successful = false, Error = _error };
+
+			if (_live?.UsualDelay is { IsCompletedSuccessfully: true } usualDelay)
+			{
+				_live.SecondsBehind = await usualDelay;
+				_live.UsualDelay = null;
+			}
 
 			return new ServiceResult<RowTargetsGetResponse> { Result = Map(_live) };
 		}
@@ -94,8 +104,10 @@ public class RowTargetsService : IRowTargetsService
 	{
 		try
 		{
-			_live = await LoadAsync(_live);
-			if (_live?.Plan.Count > 0)
+			var previous = _live;
+			_live = await LoadAsync(previous);
+			// A class that was just found is shown first.
+			if (_live?.Plan.Count > 0 && _live.Workout.Id == previous?.Workout.Id)
 				await FollowAsync(_live);
 			_error = null;
 			_loadedAt = _time.GetUtcNow();
@@ -124,20 +136,23 @@ public class RowTargetsService : IRowTargetsService
 			return new LiveClass(workout, null, null, new List<RowTargetSegmentDto>());
 
 		_planOutdated = false;
+		if (workout.Id == current?.Workout.Id)
+		{
+			var newLevel = (await _pelotonApi.GetUserSettingsAsync())?.Pace_Level;
+			return current with { PaceLevel = RowClassPlan.ParseLevel(newLevel), Plan = RowClassPlan.Build(current.Targets, newLevel) };
+		}
+
 		var settingsTask = _pelotonApi.GetUserSettingsAsync();
 		var targetsTask = _pelotonApi.GetClassTargetsAsync(workout.Ride.Id);
-		var sameClass = workout.Id == current?.Workout.Id;
-		var usualDelayTask = sameClass ? Task.FromResult(0) : FindUsualDelayAsync();
-		await Task.WhenAll(settingsTask, targetsTask, usualDelayTask);
+		await Task.WhenAll(settingsTask, targetsTask);
 
 		var paceLevel = (await settingsTask)?.Pace_Level;
 		var targets = (await targetsTask)?.Target_Metrics_Data;
-		var loaded = new LiveClass(workout, RowClassPlan.ParseLevel(paceLevel), targets, RowClassPlan.Build(targets, paceLevel));
-		if (sameClass)
-			(loaded.SecondsBehind, loaded.LinedUp, loaded.LineUpAt, loaded.Latest) = (current!.SecondsBehind, current.LinedUp, current.LineUpAt, current.Latest);
-		else
-			loaded.SecondsBehind = await usualDelayTask;
-		return loaded;
+		return new LiveClass(workout, RowClassPlan.ParseLevel(paceLevel), targets, RowClassPlan.Build(targets, paceLevel))
+		{
+			// Not awaited: the targets shouldn't wait for it.
+			UsualDelay = FindUsualDelayAsync(),
+		};
 	}
 
 	/// <summary>
@@ -148,15 +163,8 @@ public class RowTargetsService : IRowTargetsService
 	{
 		try
 		{
-			var workouts = await _pelotonApi.GetWorkoutsAsync(pageSize: 50, page: 0);
-			var past = workouts?.data?.Where(w => w.Status == "COMPLETE" && w.HasClass() && w.IsRowing()).Take(PastClasses) ?? Array.Empty<Workout>();
-			var delays = (await Task.WhenAll(past.Select(async w =>
-				{
-					var targetsTask = _pelotonApi.GetClassTargetsAsync(w.Ride.Id);
-					var samplesTask = _pelotonApi.GetWorkoutSamplesByIdAsync(w.Id);
-					return RowClassResult.Create((await targetsTask)?.Target_Metrics_Data, await samplesTask)?.SecondsBehind;
-				})))
-				.OfType<int>().Order().ToList();
+			var past = await _history.GetLastAsync(PastClasses);
+			var delays = past.Select(p => p.Class?.SecondsBehind).OfType<int>().Order().ToList();
 
 			_logger.Information("The last rowing classes ran {Delays} seconds late.", delays);
 			return delays.Count >= 2 && delays[^1] - delays[0] <= PastClassesSpreadSeconds ? delays[delays.Count / 2] : 0;
@@ -174,23 +182,36 @@ public class RowTargetsService : IRowTargetsService
 		live.Latest = null;
 		try
 		{
-			var samples = await _pelotonApi.GetWorkoutSamplesByIdAsync(live.Workout.Id);
+			var samples = await _pelotonApi.GetWorkoutSamplesByIdAsync(live.Workout.Id).WaitAsync(FollowTimeout);
+			var soFar = RowClassResult.Create(live.Targets, samples, live.SecondsBehind);
 			var now = _time.GetUtcNow();
 			var elapsed = (now - StartTime(live.Workout)).TotalSeconds;
-			var soFar = RowClassResult.Create(live.Targets, samples, live.SecondsBehind);
+			var recorded = soFar?.RecordedSeconds ?? 0;
+			if (elapsed - recorded > LatestMaxAge.TotalSeconds)
+			{
+				// Peloton stopped sending, or left out a pause. Either way its numbers no longer tell where the class is now.
+				live.LinedUp = false;
+				if (now < live.LineUpAt) return;
+
+				_logger.Information("Row targets: {Elapsed:0}s into the workout, but Peloton only has {Recorded}s of it, so they can't be lined up.", elapsed, recorded);
+				live.LineUpAt = now + LineUpInterval;
+				return;
+			}
 			if (soFar is null) return;
 
-			if (soFar.Latest is { } latest && elapsed - latest.WorkoutSecond <= LatestMaxAge.TotalSeconds)
-				live.Latest = latest;
+			live.Latest = soFar.Latest;
+			if (now < live.LineUpAt) return;
 
-			if (now < live.LineUpAt || soFar.SecondsBehind is not { } behind) return;
+			var behind = soFar.SecondsBehind;
+			_logger.Information("Row targets: {Elapsed:0}s into the workout, Peloton has {Recorded}s of it. The class runs {Behind}s late, using {Current}s.",
+				elapsed, recorded, behind, live.SecondsBehind);
+			live.LineUpAt = now + (behind is null ? FirstLineUpInterval : LineUpInterval);
+			if (behind is null) return;
 
-			_logger.Information("Row targets: {Elapsed:0}s into the workout, Peloton's numbers end at {End}, the class runs {Behind}s late, using {Current}s.",
-				elapsed, soFar.Latest?.WorkoutSecond, behind, live.SecondsBehind);
-			if (!live.LinedUp || Math.Abs(behind - live.SecondsBehind) >= MinCorrectionSeconds)
-				live.SecondsBehind = behind;
+			if (Math.Abs(behind.Value - live.SecondsBehind) >= MinCorrectionSeconds)
+				live.SecondsBehind = behind.Value;
 			live.LinedUp = true;
-			live.LineUpAt = now + LineUpInterval;
+			live.UsualDelay = null;
 		}
 		catch (Exception e)
 		{
@@ -234,6 +255,8 @@ public class RowTargetsService : IRowTargetsService
 	private record LiveClass(Workout Workout, int? PaceLevel, RideTargetMetricsData? Targets, List<RowTargetSegmentDto> Plan)
 	{
 		public int SecondsBehind { get; set; }
+		/// <summary>The starting guess for <see cref="SecondsBehind"/>, until it is used or no longer needed.</summary>
+		public Task<int>? UsualDelay { get; set; }
 		public bool LinedUp { get; set; }
 		public DateTimeOffset LineUpAt { get; set; }
 		public (int PaceSeconds, int? StrokeRate, int WorkoutSecond)? Latest { get; set; }
