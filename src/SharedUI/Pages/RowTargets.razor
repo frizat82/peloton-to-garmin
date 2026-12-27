@@ -43,6 +43,11 @@
                 <span>@Clock(current.End - position) left</span>
             }
         </div>
+        @if (_live.Latest is { } latest)
+        {
+            var target = _live.SegmentAt(latest.ClassSeconds);
+            <div class="you">You @SecondsAgo(latest)s ago: <b class="@PaceClass(latest, target)">@PaceFormat.Clock(latest.PaceSeconds) @PaceVerdict(latest, target)</b>@(latest.StrokeRate is null ? "" : $" · {latest.StrokeRate} spm")</div>
+        }
         @if (next is not null)
         {
             <div class="next">Next in @Clock(next.Start - position): <b>@EffortName(next)</b> @PaceText(next)</div>
@@ -66,7 +71,8 @@
         </div>
         <p class="hint">
             @_live.ClassTitle · class time @Clock(position) ·
-            @(_live.PaceLevel is null ? "no rowing pace level set in Peloton, so no paces" : $"pace level {_live.PaceLevel}")
+            @(_live.PaceLevel is null ? "no rowing pace level set in Peloton, so no paces" : $"pace level {_live.PaceLevel}") ·
+            @(_live.LinedUp ? "timing matched to your rowing" : "timing estimated")
         </p>
     }
 </div>
@@ -115,6 +121,11 @@
                 {
                     _nudge = 0;
                     _nudgeWorkoutId = live.WorkoutId;
+                }
+                else if (_live is not null && _nudge != 0 && live.SecondsBehind != _live.SecondsBehind)
+                {
+                    // The user already set the timing by hand, so a correction by P2G must not move it.
+                    await NudgeAsync(live.SecondsBehind - _live.SecondsBehind);
                 }
 
                 _live = live;
@@ -166,6 +177,16 @@
             // Storage is blocked in this browser.
         }
     }
+
+    private int SecondsAgo(RowLiveStats stats) => (int)Math.Max(0, Position - _nudge - stats.ClassSeconds);
+
+    /// <summary>Compared with the target at the time, because by now it may be another one.</summary>
+    private static string PaceVerdict(RowLiveStats stats, RowTargetSegmentDto? target)
+        => stats.PaceSeconds < target?.FastPaceSeconds ? "too fast"
+            : stats.PaceSeconds > target?.SlowPaceSeconds ? "too slow"
+            : target?.FastPaceSeconds is null ? "" : "in range";
+
+    private static string PaceClass(RowLiveStats stats, RowTargetSegmentDto? target) => PaceVerdict(stats, target).Replace(' ', '-');
 
     private static string EffortName(RowTargetSegmentDto segment) => segment.OnRower ? segment.Effort ?? "Row" : "Off the rower";
 

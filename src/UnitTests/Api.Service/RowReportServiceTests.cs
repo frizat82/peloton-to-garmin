@@ -114,15 +114,32 @@ public class RowReportServiceTests
 	}
 
 	/// <summary>A real class: when each section starts, and its effort from Recovery (0) to Challenging (3).</summary>
-	private static readonly (int Start, int Effort)[] IntervalSections =
+	internal static readonly (int Start, int Effort)[] IntervalSections =
 	{
 		(60, 1), (415, 2), (522, 1), (594, 2), (678, 1), (742, 2), (818, 1), (888, 2), (1081, 0), (1141, 3), (1163, 1), (1200, 3), (1222, 1), (1259, 3), (1279, 1), (1337, 2),
 		(1430, 1), (1490, 2), (1549, 1), (1626, 2), (1745, 1), (1800, 3), (1830, 1), (1867, 3), (1918, 1), (1955, 2), (1977, 1), (1983, 3), (2015, 1), (2091, 3), (2144, 1), (2189, 2),
 		(2210, 3), (2266, 0), (2343, 2), (2376, 3), (2395, 1), (2434, 2), (2484, 3), (2511, 0), (2597, 2), (2654, 3), (2701, 0), (2762, 0),
 	};
 
-	private static RideTargets IntervalClass(bool sameStrokeRate = false)
+	/// <summary>A warm-up, then rounds of 20 seconds hard and 10 or 40 seconds easy.</summary>
+	internal static readonly (int Start, int Effort)[] BurstSections = new[] { (60, 0), (120, 1), (240, 2), (300, 1) }
+		.Concat(Enumerable.Range(0, 8).SelectMany(i => new[] { (360 + 30 * i, 3), (380 + 30 * i, 0) }))
+		.Concat(Enumerable.Range(0, 8).SelectMany(i => new[] { (660 + 60 * i, 3), (680 + 60 * i, 0) }))
+		.Append((1140, 0)).ToArray();
+
+	/// <summary>Someone who rows each effort at about its pace, unevenly, and takes a few seconds to react.</summary>
+	internal static WorkoutSamples RowedSamples((int Start, int Effort)[] sections, int seconds, int secondsBehind, int unevenness = 6, int reaction = 4)
 	{
+		var random = new Random(1);
+		var efforts = Enumerable.Range(0, seconds).Select(i => sections.LastOrDefault(s => s.Start <= i + 60 - secondsBehind - reaction, sections[0]).Effort).ToList();
+		return Samples(
+			efforts.Select(e => (double?)(new[] { 180, 157, 139, 129 }[e] + random.Next(-unevenness, unevenness + 1))).ToList(),
+			efforts.Select(e => (double?)(20 + 2 * e + random.Next(-2, 3))).ToList());
+	}
+
+	internal static RideTargets IntervalClass(bool sameStrokeRate = false, (int Start, int Effort)[] sections = null)
+	{
+		sections ??= IntervalSections;
 		PaceIntensity Intensity(int value, string name, decimal fast, decimal slow) => new()
 		{
 			Value = value, Display_Name = name,
@@ -132,7 +149,7 @@ public class RowReportServiceTests
 		{
 			Target_Metrics_Data = new RideTargetMetricsData
 			{
-				Target_Metrics = IntervalSections.Zip(IntervalSections.Skip(1), (section, next) => new RideTargetSegment
+				Target_Metrics = sections.Zip(sections.Skip(1), (section, next) => new RideTargetSegment
 				{
 					Segment_Type = "caesar",
 					Offsets = new RideTargetOffsets { Start = section.Start, End = next.Start - 1 },
@@ -151,12 +168,7 @@ public class RowReportServiceTests
 	[TestCase(25, 40, true, TestName = "ClassThatRunsLate_IsLinedUpByPaceAlone_WhenTheStrokeRateStaysTheSame")]
 	public async Task ClassThatRunsLate_IsLinedUpByWhenTheUserSpedUp(int secondsBehind, int unevenness, bool sameStrokeRate = false)
 	{
-		// Someone who rows each effort at about its pace, unevenly, and takes 4 seconds to react.
-		var random = new Random(1);
-		var efforts = Enumerable.Range(0, 2700).Select(i => IntervalSections.LastOrDefault(s => s.Start <= i + 60 - secondsBehind - 4, IntervalSections[0]).Effort).ToList();
-		var paces = efforts.Select(e => (double?)(new[] { 180, 157, 139, 129 }[e] + random.Next(-unevenness, unevenness + 1))).ToList();
-		var rates = efforts.Select(e => (double?)(20 + 2 * e + random.Next(-2, 3))).ToList();
-		var (service, api) = Create(1, Samples(paces, rates));
+		var (service, api) = Create(1, RowedSamples(IntervalSections, 2700, secondsBehind, unevenness));
 		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(IntervalClass(sameStrokeRate));
 
 		var row = (await service.GetReportAsync()).Result.Rows.Single();

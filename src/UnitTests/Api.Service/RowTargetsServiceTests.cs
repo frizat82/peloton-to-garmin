@@ -7,6 +7,7 @@ using NUnit.Framework;
 using Peloton;
 using Peloton.Dto;
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace UnitTests.Api.Service;
@@ -54,6 +55,88 @@ public class RowTargetsServiceTests
 		live.ClassSeconds.Should().Be(185, "the plan's first section starts at 60");
 		live.SegmentAt(live.ClassSeconds).Effort.Should().Be("Moderate");
 		live.NextSegmentAfter(live.ClassSeconds).Start.Should().Be(240);
+	}
+
+	/// <summary>Rows the class up to the given second of the workout, with the page open the whole time.</summary>
+	private static async Task<RowTargetsGetResponse> RowUntil(RowTargetsService service, Mock<IPelotonApi> api, Clock clock, int second, Func<int, WorkoutSamples> samplesAt)
+	{
+		RowTargetsGetResponse live = null;
+		while (clock.Now < ClassStart.AddSeconds(second))
+		{
+			clock.Now += TimeSpan.FromSeconds(10);
+			var elapsed = (int)(clock.Now - ClassStart).TotalSeconds;
+			api.Setup(a => a.GetWorkoutSamplesByIdAsync("w1")).ReturnsAsync(samplesAt(elapsed));
+			live = (await service.GetLiveTargetsAsync()).Result;
+		}
+		return live;
+	}
+
+	private static void SetUpPastClasses(Mock<IPelotonApi> api, params int[] secondsBehind)
+	{
+		api.Setup(a => a.GetWorkoutsAsync(50, 0)).ReturnsAsync(new PagedPelotonResponse<Workout>
+		{
+			data = secondsBehind.Select((_, i) => RowClass("COMPLETE") with { Id = $"past{i}", Ride = new Ride { Id = "past" } }).ToArray(),
+		});
+		api.Setup(a => a.GetClassTargetsAsync("past")).ReturnsAsync(RowReportServiceTests.IntervalClass());
+		api.Setup(a => a.GetWorkoutSamplesByIdAsync(It.IsRegex("^past")))
+			.ReturnsAsync((string id) => RowReportServiceTests.RowedSamples(RowReportServiceTests.IntervalSections, 2700, secondsBehind[int.Parse(id["past".Length..])]));
+	}
+
+	[TestCase(0)]
+	[TestCase(12)]
+	[TestCase(25)]
+	[TestCase(-15)]
+	public async Task ShortBursts_AreLinedUpWithTheRowing_AfterTheFirstRounds(int secondsBehind)
+	{
+		var (service, api, clock) = Create(RowClass());
+		api.Setup(a => a.GetClassTargetsAsync("ride1")).ReturnsAsync(RowReportServiceTests.IntervalClass(sections: RowReportServiceTests.BurstSections));
+
+		// Peloton's numbers arrive 15 seconds late.
+		var live = await RowUntil(service, api, clock, 480, s => RowReportServiceTests.RowedSamples(RowReportServiceTests.BurstSections, Math.Max(0, s - 15), secondsBehind, reaction: 2));
+
+		live.LinedUp.Should().BeTrue();
+		live.SecondsBehind.Should().BeInRange(secondsBehind - 3, secondsBehind + 4);
+		live.ClassSeconds.Should().Be(480 + 60 - live.SecondsBehind);
+
+		live = await RowUntil(service, api, clock, 1080, s => RowReportServiceTests.RowedSamples(RowReportServiceTests.BurstSections, s - 15, secondsBehind, reaction: 2));
+		live.SecondsBehind.Should().BeInRange(secondsBehind - 3, secondsBehind + 4, "it stays lined up");
+	}
+
+	[TestCase(new[] { 22, 25, 27 }, 25)]
+	[TestCase(new[] { 0, 25, 27 }, 0)]
+	[TestCase(new[] { 25 }, 0)]
+	public async Task NewClass_StartsWithTheUsualDelay_WhenPastClassesAgree(int[] past, int expected)
+	{
+		var (service, api, _) = Create(RowClass());
+		SetUpPastClasses(api, past);
+
+		var live = (await service.GetLiveTargetsAsync()).Result;
+
+		live.LinedUp.Should().BeFalse();
+		live.SecondsBehind.Should().BeInRange(expected - (expected == 0 ? 0 : 4), expected + (expected == 0 ? 0 : 4));
+	}
+
+	[Test]
+	public async Task LatestNumbers_ComeWithTheirPlaceInTheClass_UntilTheyAreOld()
+	{
+		var (service, api, clock) = Create(RowClass());
+
+		var live = await RowUntil(service, api, clock, 120, _ => RowReportServiceTests.RowedSamples(RowReportServiceTests.IntervalSections, 101, 0));
+		live.Latest.ClassSeconds.Should().Be(160, "the last one is for second 100 of the workout, which starts after a 60 second intro");
+		live.Latest.PaceSeconds.Should().BeInRange(151, 163);
+
+		live = await RowUntil(service, api, clock, 160, _ => RowReportServiceTests.RowedSamples(RowReportServiceTests.IntervalSections, 101, 0));
+		live.Latest.Should().BeNull();
+	}
+
+	[Test]
+	public async Task FailureToGetTheRowing_KeepsTheTargets()
+	{
+		var (service, api, _) = Create(RowClass());
+		api.Setup(a => a.GetWorkoutsAsync(50, 0)).ThrowsAsync(new Exception("boom"));
+		api.Setup(a => a.GetWorkoutSamplesByIdAsync("w1")).ThrowsAsync(new Exception("boom"));
+
+		(await service.GetLiveTargetsAsync()).Result.Status.Should().Be(RowTargetsStatus.Active);
 	}
 
 	[Test]
