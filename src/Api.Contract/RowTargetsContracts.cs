@@ -25,6 +25,15 @@ public record RowTargetsGetResponse
 	/// playback position, so this is worked out from the workout's start time and is wrong after a pause.
 	/// </summary>
 	public double ClassSeconds { get; init; }
+	/// <summary>
+	/// How much later the class runs than when the workout starts right after the intro. <see cref="ClassSeconds"/>
+	/// already allows for it.
+	/// </summary>
+	public int SecondsBehind { get; init; }
+	/// <summary>Whether <see cref="SecondsBehind"/> was found from this class, instead of guessed.</summary>
+	public bool LinedUp { get; init; }
+	/// <summary>The newest numbers Peloton has. Null when it has none, or the user isn't rowing.</summary>
+	public RowLiveStats? Latest { get; init; }
 	public ICollection<RowTargetSegmentDto> Segments { get; init; } = Array.Empty<RowTargetSegmentDto>();
 
 	public RowTargetSegmentDto? SegmentAt(double classSeconds)
@@ -32,6 +41,16 @@ public record RowTargetsGetResponse
 
 	public RowTargetSegmentDto? NextSegmentAfter(double classSeconds)
 		=> Segments.FirstOrDefault(s => s.Start > classSeconds);
+}
+
+/// <summary>What the user rowed at one moment, which is some seconds ago by the time Peloton has it.</summary>
+public record RowLiveStats
+{
+	/// <summary>Per 500m.</summary>
+	public int PaceSeconds { get; init; }
+	public int? StrokeRate { get; init; }
+	/// <summary>When, on the class timeline.</summary>
+	public double ClassSeconds { get; init; }
 }
 
 /// <summary>

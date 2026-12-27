@@ -59,6 +59,7 @@ public static class ApiStartupServices
 
 		// ROW TARGETS
 		services.AddSingleton(TimeProvider.System);
+		services.AddSingleton<RowHistory>();
 		services.AddSingleton<IRowTargetsService, RowTargetsService>();
 		services.AddSingleton<IRowReportService, RowReportService>();
 

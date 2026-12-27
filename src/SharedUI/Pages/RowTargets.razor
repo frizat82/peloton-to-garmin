@@ -43,6 +43,13 @@
                 <span>@Clock(current.End - position) left</span>
             }
         </div>
+        @if (_live.Latest is { } latest)
+        {
+            // The target at the time, because by now it may be another one.
+            var rowedAt = latest.ClassSeconds + Nudge;
+            var target = _live.SegmentAt(rowedAt);
+            <div class="you">@(target?.Effort ?? "You") @((int)Math.Max(0, position - rowedAt))s ago: <b class="@PaceClass(latest, target)">@PaceFormat.Clock(latest.PaceSeconds) @PaceVerdict(latest, target)</b>@(latest.StrokeRate is null ? "" : $" · {latest.StrokeRate} spm")</div>
+        }
         @if (next is not null)
         {
             <div class="next">Next in @Clock(next.Start - position): <b>@EffortName(next)</b> @PaceText(next)</div>
@@ -59,32 +66,38 @@
             <button type="button" @onclick="() => NudgeAsync(-1)">−1s</button>
             <button type="button" @onclick="() => NudgeAsync(1)">+1s</button>
             <button type="button" @onclick="() => NudgeAsync(10)">+10s</button>
-            @if (_nudge != 0)
+            @if (_secondsBehind is not null)
             {
-                <button type="button" @onclick="() => NudgeAsync(-_nudge)">Reset (@_nudge.ToString("+0;-0")s)</button>
+                <button type="button" @onclick="() => SetTimingAsync(null)">Reset (@Nudge.ToString("+0;-0;0")s)</button>
             }
         </div>
         <p class="hint">
             @_live.ClassTitle · class time @Clock(position) ·
-            @(_live.PaceLevel is null ? "no rowing pace level set in Peloton, so no paces" : $"pace level {_live.PaceLevel}")
+            @(_live.PaceLevel is null ? "no rowing pace level set in Peloton, so no paces" : $"pace level {_live.PaceLevel}") ·
+            @(_secondsBehind is not null ? "timing set by you" : _live.LinedUp ? "timing matched to your rowing" : "timing estimated")
         </p>
     }
 </div>
 
 @code {
-    private const string NudgeKey = "p2g.rowTargets.nudge";
+    private const string TimingKey = "p2g.rowTargets.secondsBehind";
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
 
     private readonly CancellationTokenSource _stop = new();
     private RowTargetsGetResponse? _live;
     private string? _failure;
     private long _receivedAt;
-    /// <summary>The user's timing correction, which only holds for the class it was made in.</summary>
-    private int _nudge;
-    private string? _nudgeWorkoutId;
+    /// <summary>
+    /// How late the class runs according to the user, instead of P2G's estimate. Only holds for the class it was set in.
+    /// Not kept as a correction to P2G's estimate, because that changes during the class.
+    /// </summary>
+    private int? _secondsBehind;
+    private string? _timingWorkoutId;
+
+    private int Nudge => _secondsBehind is { } behind ? _live!.SecondsBehind - behind : 0;
 
     /// <summary>Seconds into the class: Peloton's estimate, plus the time since we got it, plus the user's correction.</summary>
-    private double Position => Math.Max(0, _live!.ClassSeconds + Stopwatch.GetElapsedTime(_receivedAt).TotalSeconds + _nudge);
+    private double Position => Math.Max(0, _live!.ClassSeconds + Stopwatch.GetElapsedTime(_receivedAt).TotalSeconds + Nudge);
 
     /// <summary>The targets keep counting through a brief outage, but say so when it lasts.</summary>
     private bool NotUpdating => _failure is not null && Stopwatch.GetElapsedTime(_receivedAt) > TimeSpan.FromSeconds(30);
@@ -95,7 +108,7 @@
 
         try
         {
-            await LoadNudgeAsync();
+            await LoadTimingAsync();
             await Task.WhenAll(PollAsync(), TickAsync());
         }
         catch (Exception e) when (e is OperationCanceledException or JSDisconnectedException or ObjectDisposedException)
@@ -111,10 +124,10 @@
             try
             {
                 var live = await _apiClient.RowTargetsGetLiveAsync();
-                if (live.WorkoutId is not null && live.WorkoutId != _nudgeWorkoutId)
+                if (live.WorkoutId is not null && live.WorkoutId != _timingWorkoutId)
                 {
-                    _nudge = 0;
-                    _nudgeWorkoutId = live.WorkoutId;
+                    _secondsBehind = null;
+                    _timingWorkoutId = live.WorkoutId;
                 }
 
                 _live = live;
@@ -140,12 +153,14 @@
                 StateHasChanged();
     }
 
-    private async Task NudgeAsync(int seconds)
+    private Task NudgeAsync(int seconds) => SetTimingAsync((_secondsBehind ?? _live!.SecondsBehind) - seconds);
+
+    private async Task SetTimingAsync(int? secondsBehind)
     {
-        _nudge += seconds;
+        _secondsBehind = secondsBehind;
         try
         {
-            await JS.InvokeVoidAsync("localStorage.setItem", NudgeKey, $"{_nudgeWorkoutId}:{_nudge}");
+            await JS.InvokeVoidAsync("localStorage.setItem", TimingKey, $"{_timingWorkoutId}:{_secondsBehind}");
         }
         catch (JSException)
         {
@@ -153,19 +168,26 @@
         }
     }
 
-    private async Task LoadNudgeAsync()
+    private async Task LoadTimingAsync()
     {
         try
         {
-            var saved = (await JS.InvokeAsync<string?>("localStorage.getItem", NudgeKey))?.Split(':');
-            if (saved?.Length == 2 && int.TryParse(saved[1], out var nudge))
-                (_nudgeWorkoutId, _nudge) = (saved[0], nudge);
+            var saved = (await JS.InvokeAsync<string?>("localStorage.getItem", TimingKey))?.Split(':');
+            if (saved?.Length == 2 && int.TryParse(saved[1], out var secondsBehind))
+                (_timingWorkoutId, _secondsBehind) = (saved[0], secondsBehind);
         }
         catch (JSException)
         {
             // Storage is blocked in this browser.
         }
     }
+
+    private static string PaceVerdict(RowLiveStats stats, RowTargetSegmentDto? target)
+        => stats.PaceSeconds < target?.FastPaceSeconds ? "too fast"
+            : stats.PaceSeconds > target?.SlowPaceSeconds ? "too slow"
+            : target?.FastPaceSeconds is null ? "" : "in range";
+
+    private static string PaceClass(RowLiveStats stats, RowTargetSegmentDto? target) => PaceVerdict(stats, target).Replace(' ', '-');
 
     private static string EffortName(RowTargetSegmentDto segment) => segment.OnRower ? segment.Effort ?? "Row" : "Off the rower";
 
